@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 """Real cor3 task/attempt dispatch with required tooling and passive observations."""
 
+import hashlib
 import json
 import sqlite3
 from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
@@ -199,6 +200,22 @@ class CoreEngine:
             "project_documents": project_documents, "task_history": history,
             "history_truncated": bool(task and len(history) < len(self.store.attempts(task_id))),
         }
+        if stage == "create-steps-list":
+            idea = self.store.get("idea", group["idea_id"])
+            existing = self.store.list("task", group_id=group_id)
+            payload["idea"] = {key: value[:8000] for key, value in idea.items()}
+            payload["existing_tasks"] = [
+                {key: value[:4000] if isinstance(value, str) else value for key, value in item.items()}
+                for item in existing[:25]
+            ]
+            payload["existing_tasks_total"] = len(existing)
+            payload["planning_context_truncated"] = len(existing) > 25 or any(
+                len(value) > 4000 for item in existing[:25] for value in item.values() if isinstance(value, str)
+            ) or any(len(value) > 8000 for value in idea.values())
+            payload["response_schema"] = {
+                "tasks": "On success: up to 100 ordered objects with nonempty title, description and acceptance strings (each at most 16000 characters). Appended transactionally to this group; omitted means no additions.",
+                "findings": "Optional JSON evidence retained in the response; does not change routing or records.",
+            }
         with self.store.connect() as db:
             db.execute("INSERT INTO engine_requests VALUES(?,?,?,?,?,?,?,?,?)", (
                 identifier, stage, task_id, attempt["id"] if attempt else None,
@@ -247,8 +264,14 @@ class CoreEngine:
             service = self._graph(payload["worktree"], execution["run_id"])
             snapshot = service.ensure()
             command_id = receipt.get("command_id", "")
+            if not command_id or Path(command_id).name != command_id:
+                raise ToolingError("Graph command identity is invalid.")
             output = service.directory / "commands" / command_id / "stdout.txt"
-            if (receipt.get("kind") != "command-executed" or receipt.get("exit_code") != 0
+            completed = (receipt.get("exit_code") == 0 and receipt.get("status") == "succeeded") or (
+                receipt.get("exit_code") == 4 and receipt.get("status") == "no-matches"
+                and output.is_file() and output.read_text(encoding="utf-8").strip() == "No matching nodes found."
+            )
+            if (receipt.get("kind") != "command-executed" or not completed
                     or not command_id or Path(command_id).name != command_id
                     or not output.is_file() or receipt.get("stdout_path") != str(output)
                     or receipt.get("argv", [])[4:5] != ["query"]
@@ -265,17 +288,36 @@ class CoreEngine:
             return response
         if row["status"] not in {"prepared", "dispatched"}:
             raise ValueError("This request cannot accept a result.")
+        proposals = []
+        if row["stage"] == "create-steps-list" and "tasks" in response:
+            proposals = response["tasks"]
+            if response["status"] != "success" or not isinstance(proposals, list) or len(proposals) > 100:
+                raise ValueError("Task proposals require a successful result and a list of at most 100 tasks.")
+            for proposal in proposals:
+                if (not isinstance(proposal, dict) or set(proposal) != {"title", "description", "acceptance"}
+                        or any(not isinstance(value, str) or not value.strip() or len(value) > 16000
+                               for value in proposal.values())):
+                    raise ValueError("Each task needs nonempty bounded title, description and acceptance text.")
         if row["stage"] == "guide-feature" and response["status"] == "changes-needed" and not (
             response.get("instructions", "").strip()
         ):
             raise ValueError("Changes-needed requires concrete next-attempt instructions.")
-        with self.store.connect() as db:
+        with (file_lock(self.store.base / "run.lock", blocking=False)
+              if proposals and row["status"] == "prepared" else nullcontext()), self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute("SELECT status,response FROM engine_requests WHERE id=?", (request_id,)).fetchone()
             if current["status"] == "consumed":
                 if json.loads(current["response"]) != response:
                     raise ValueError("A different result was already retained for this request.")
                 return response
+            if proposals:
+                group_id = json.loads(row["payload"])["group"]["id"]
+                position = db.execute("SELECT COALESCE(MAX(position),0) FROM engine_tasks WHERE group_id=?",
+                                      (group_id,)).fetchone()[0]
+                for offset, proposal in enumerate(proposals, 1):
+                    db.execute("INSERT INTO engine_tasks(id,group_id,title,description,acceptance,position) VALUES(?,?,?,?,?,?)",
+                               (new_id(), group_id, proposal["title"], proposal["description"],
+                                proposal["acceptance"], position + offset))
             if row["stage"] == "guide-feature" and response["status"] == "success":
                 review = db.execute("SELECT outcome FROM engine_reports WHERE attempt_id=? AND kind='review' ORDER BY rowid DESC LIMIT 1", (row["attempt_id"],)).fetchone()
                 if not review or review["outcome"] != "success":
@@ -305,6 +347,8 @@ class CoreEngine:
     def _phase(self, stage, state, group, context, provider):
         task = self.store.list("task", group_id=group["id"])[state["task_index"]]
         prepared = self.context(stage, task_id=task["id"], attempt_id=state["attempt_id"], context=context)
+        if Path(prepared["worktree"]) != Path(group["worktree"]):
+            raise ToolingError("Group worktree changed during execution; prepare a new run.")
         self._validate_request(prepared)
         worker = replace(context, task_id=task["id"], attempt_id=state["attempt_id"], agent_run_id=new_id())
         with self.telemetry.operation(worker, "provider", name=stage) as operation:
@@ -313,7 +357,7 @@ class CoreEngine:
                 db.execute("UPDATE engine_requests SET status='dispatched',payload=? WHERE id=?",
                            (json.dumps(prepared), prepared["request_id"]))
             try:
-                response = provider.run(prepared, group["worktree"],
+                response = provider.run(prepared, prepared["worktree"],
                                         cancelled=lambda: self._cancelled(context.run_id),
                                         owner_fd=getattr(self, "_owner_fd", None))
             except BaseException:
@@ -324,13 +368,14 @@ class CoreEngine:
                 raise
             usage = response.get("usage") or {}
             allowed = {key: usage[key] for key in (
-                "model", "input_tokens", "output_tokens", "source", "scope", "session_id",
+                "input_tokens", "output_tokens", "source", "scope",
                 "cached_tokens", "reasoning_tokens",
             ) if key in usage}
             allowed.setdefault("source", "reported" if usage else "unknown")
             allowed.setdefault("scope", "run")
             external_id = usage.get("request_id")
-            usage_id = (external_id if allowed["scope"] == "call" and isinstance(external_id, str)
+            usage_id = ("provider-sha256:" + hashlib.sha256(external_id.encode()).hexdigest()
+                        if allowed["scope"] == "call" and isinstance(external_id, str)
                         and 0 < len(external_id) <= 256 else prepared["request_id"])
             self.telemetry.usage(operation, request_id=usage_id,
                                  provider=provider.name, **allowed)
@@ -341,11 +386,10 @@ class CoreEngine:
         return self.store.run(run_id)["status"] == "cancel-requested"
 
     def cancel(self, run_id):
-        current = self.store.run(run_id)
-        if current["status"] != "running":
-            raise ValueError("Only an active engine run can be cancelled.")
         with self.store.connect() as db:
-            db.execute("UPDATE engine_runs SET status='cancel-requested' WHERE id=?", (run_id,))
+            changed = db.execute("UPDATE engine_runs SET status='cancel-requested' WHERE id=? AND status='running'", (run_id,))
+            if changed.rowcount != 1:
+                raise ValueError("Only an active engine run can be cancelled.")
         return {"run_id": run_id, "status": "cancel-requested"}
 
     def recover(self, run_id):
@@ -379,11 +423,13 @@ class CoreEngine:
             return {"task_index": index, "attempt_id": attempt["id"], "status": "running"}
 
         def implement(state):
-            attempt = next(row for row in self.store.attempts(tasks[state["task_index"]]["id"])
-                           if row["id"] == state["attempt_id"])
-            if attempt["number"] == 1 and not self.store.reports(attempt["id"]):
+            specifications = [report for attempt in self.store.attempts(tasks[state["task_index"]]["id"])
+                              for report in self.store.reports(attempt["id"])
+                              if report["kind"] == "specification"]
+            if not specifications or specifications[-1]["outcome"] != "success":
                 spec = self._phase("create-feature", state, group, context, provider)
                 if spec["status"] != "success":
+                    self.store.update("task", tasks[state["task_index"]]["id"], status="blocked")
                     return {"status": "blocked"}
             response = self._phase("implement-feature", state, group, context, provider)
             if response["status"] != "success":
@@ -439,10 +485,6 @@ class CoreEngine:
         if not group_ids or len(group_ids) != len(set(group_ids)) or not 1 <= max_attempts <= 100:
             raise ValueError("Select distinct groups and a positive bounded attempt limit.")
         groups = [self.store.get("group", group_id) for group_id in group_ids]
-        roots = [Path(group["worktree"]).resolve() for group in groups]
-        if any(left.is_relative_to(right) or right.is_relative_to(left)
-               for i, left in enumerate(roots) for right in roots[i + 1:]):
-            raise ValueError("Parallel groups need non-overlapping independent worktrees.")
         context = ExecutionContext(self.store.project_id, new_id(), str(self.store.root))
         provider = CommandProvider(command, timeout=timeout)
         self.store.new_run(context)
@@ -451,6 +493,11 @@ class CoreEngine:
             with file_lock(self.store.base / "run.lock", blocking=False) as ownership:
                 owns_run = True
                 self._owner_fd = ownership.fileno()
+                groups = [self.store.get("group", identifier) for identifier in group_ids]
+                roots = [Path(group["worktree"]).resolve() for group in groups]
+                if any(left.is_relative_to(right) or right.is_relative_to(left)
+                       for i, left in enumerate(roots) for right in roots[i + 1:]):
+                    raise ValueError("Parallel groups need non-overlapping independent worktrees.")
                 with self.telemetry.operation(context, "workflow", name="codemaster") as root:
                     def execute(group):
                         with file_lock(self.store.base / (group["id"] + ".lock"), blocking=False):

@@ -165,13 +165,16 @@ class GraphService:
             if managed is not None and not managed.finish():
                 raise ToolingError("Graphify process cleanup could not be confirmed.")
         text = stdout_path.read_text(encoding="utf-8", errors="replace")
-        if code:
+        no_matches = (code == 4 and arguments and arguments[0] == "query"
+                      and text.strip() == "No matching nodes found.")
+        if code and not no_matches:
             detail = stderr_path.read_text(encoding="utf-8", errors="replace")[:1000]
             raise ToolingError(f"Graphify command failed with exit {code}: {detail}")
         return text, {
             "kind": "command-executed", "tool": "graphify", "version": GRAPHIFY_VERSION,
             "command_id": run.name, "argv": command, "cwd": str(self.worktree),
-            "exit_code": code, "status": "succeeded", "duration_seconds": monotonic() - started,
+            "exit_code": code, "status": "no-matches" if no_matches else "succeeded",
+            "duration_seconds": monotonic() - started,
             "stdout_path": str(stdout_path), "stderr_path": str(stderr_path),
             "project_id": self.project_id, "worktree": str(self.worktree),
         }

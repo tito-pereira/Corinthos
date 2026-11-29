@@ -61,13 +61,13 @@ class CommandProvider:
                     time.sleep(0.02)
                 if cancelled():
                     raise CancelledError("Engine execution cancelled.")
-                if managed.returncode != 0:
-                    raise RuntimeError(f"Provider exited with status {managed.returncode}.")
-                output.seek(0)
-                raw = output.read(_LIMIT + 1)
-                if len(raw) > _LIMIT:
-                    raise ValueError("Provider output exceeds the supported limit.")
-                return validate_response(json.loads(raw.decode("utf-8")))
             finally:
                 if not managed.finish():
                     raise RuntimeError("Provider descendants could not be confirmed stopped.")
+            if managed.returncode != 0:
+                raise RuntimeError(f"Provider exited with status {managed.returncode}.")
+            output.seek(0)
+            raw = output.read(_LIMIT + 1)
+            if len(raw) > _LIMIT:
+                raise ValueError("Provider output exceeds the supported limit.")
+            return validate_response(json.loads(raw.decode("utf-8")))

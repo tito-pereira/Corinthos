@@ -4,13 +4,13 @@
 import json
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
 from corinthos.engine.execution_context import new_id
-from corinthos.filesystem import plain_path
+from corinthos.filesystem import file_lock, plain_path
 
 _TABLES = {name: "engine_" + name + "s" for name in ("idea", "group", "task", "decision")}
 _FIELDS = {
@@ -135,17 +135,26 @@ class EngineStore:
         return rows[0]
 
     def add(self, kind, **fields):
+        with file_lock(self.base / "run.lock", blocking=False):
+            return self._add(kind, **fields)
+
+    def _worktree(self, value):
+        if not value.strip():
+            raise ValueError("A group needs an existing working directory.")
+        worktree = Path(value).absolute()
+        if not worktree.is_dir():
+            raise ValueError("A group needs an existing working directory.")
+        plain_path(worktree)
+        return str(worktree)
+
+    def _add(self, kind, **fields):
         if fields.keys() - _FIELDS[kind] or not str(fields.get("title", "")).strip():
             raise ValueError("Supply a title and supported record fields.")
         if any(not isinstance(value, str) or len(value) > 1_000_000 for value in fields.values()):
             raise ValueError("Record values must be bounded text.")
         if kind == "group":
             self.get("idea", fields.get("idea_id"))
-            worktree = Path(fields.get("worktree", "")).absolute()
-            plain_path(worktree)
-            if not worktree.is_dir():
-                raise ValueError("A group needs an existing working directory.")
-            fields["worktree"] = str(worktree)
+            fields["worktree"] = self._worktree(fields.get("worktree", ""))
         if kind == "task":
             self.get("group", fields.get("group_id"))
         fields = {"id": new_id(), **fields}
@@ -163,11 +172,20 @@ class EngineStore:
         return self.get(kind, fields["id"])
 
     def update(self, kind, record_id, **fields):
+        lock = nullcontext() if fields.keys() == {"status"} else (
+            file_lock(self.base / "run.lock", blocking=False)
+        )
+        with lock:
+            return self._update(kind, record_id, **fields)
+
+    def _update(self, kind, record_id, **fields):
         self.get(kind, record_id)
         if not fields or fields.keys() - _FIELDS[kind]:
             raise ValueError("Supply supported update fields.")
         if any(not isinstance(value, str) or len(value) > 1_000_000 for value in fields.values()):
             raise ValueError("Record values must be bounded text.")
+        if kind == "group" and "worktree" in fields:
+            fields["worktree"] = self._worktree(fields["worktree"])
         with self.connect() as db:
             db.execute(
                 f"UPDATE {_TABLES[kind]} SET {','.join(key + '=?' for key in fields)} WHERE id=?",
@@ -176,6 +194,10 @@ class EngineStore:
         return self.get(kind, record_id)
 
     def remove(self, kind, record_id):
+        with file_lock(self.base / "run.lock", blocking=False):
+            return self._remove(kind, record_id)
+
+    def _remove(self, kind, record_id):
         self.get(kind, record_id)
         try:
             with self.connect() as db:

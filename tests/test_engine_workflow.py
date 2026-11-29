@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
+import hashlib
 import json
 import sys
 import time
@@ -50,8 +51,9 @@ def test_real_langgraph_loop_uses_guidance_graphify_and_reports_usage(tmp_path):
         )]
     assert len(contexts) == 7
     assert all(context["action_receipts"]["ponytail.load"]["load_id"] for context in contexts)
-    assert set(metered) == {context["stage"] + "-" + str(context["attempt"]["number"])
-                           for context in contexts}
+    assert set(metered) == {"provider-sha256:" + hashlib.sha256(
+        (context["stage"] + "-" + str(context["attempt"]["number"])).encode()).hexdigest()
+        for context in contexts}
 
 
 def _project(tmp_path):

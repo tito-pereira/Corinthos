@@ -72,7 +72,15 @@ corinthos engine export --root PROJECT --task TASK_ID
 
 Use `changes-needed` with nonempty `instructions` for a correction, or `blocked` when required work cannot proceed. Review workers report findings and do not edit the implementation. Implementation success is a phase result; independent review/guide routing establishes task acceptance. Original goals and acceptance criteria remain retained across attempts.
 
-For decomposition, use `--stage create-steps-list --group GROUP_ID`. Project/group stages can omit task/attempt IDs. Follow the context's schema for additional `tasks`, `findings` or correction fields. Preserve complete histories through codemaster's integration assessment.
+For decomposition, use `--stage create-steps-list --group GROUP_ID`. Project/group stages can omit task/attempt IDs. Planning context supplies the selected idea and up to 25 existing ordered tasks, with truncation/count fields; use `task list --group GROUP_ID` when the complete list is needed. Preserve complete histories through codemaster's integration assessment.
+
+Only a successful `create-steps-list` response imports `tasks`. Supply at most 100 objects, each containing exactly `title`, `description` and `acceptance` as nonempty strings of at most 16000 characters. Python appends them in order in the same transaction that consumes the request; replaying the same result creates no duplicates. Omit `tasks` when no additions are intended. For example:
+
+```json
+{"status":"success","report":"One ordered task","tasks":[{"title":"Add export","description":"Export the selected record","acceptance":"The selected record round-trips correctly"}]}
+```
+
+`findings` is optional JSON evidence retained with the response. The engine does not interpret it or change routing from it; review/guide routing uses `status`, and corrections use `instructions`. Planning edits are blocked while a run owns the project. A worker keeps the worktree admitted for its execution.
 
 ## Run through a command adapter
 
@@ -103,6 +111,8 @@ When a provider actually exposes request-level usage, the response can include:
 ```
 
 Report only available measurements and their real scope. Opaque providers remain unknown; estimates stay labelled and cumulative session summaries do not become per-call usage. Reports separate elapsed latency, work, waiting evidence, retries and own/inclusive usage. A token-budget percentage uses the supplied denominator and does not measure task completion. Collector health/coverage exposes incomplete observations without changing task outcomes.
+
+The generic command adapter omits unverified provider `model` and `session_id` strings from telemetry. It hashes a reported call `request_id` for deduplication rather than retaining its raw text. Prompts, reports and credential-like arbitrary metadata do not enter telemetry through these fields.
 
 Read-only desktop reports keep complete totals while bounding detail lists to fit the transport. `detail_counts` and `details_truncated` identify omitted detail; use the local CLI `--full` option for the complete operation history. `recover` acquires the engine ownership lock before marking abandoned observations interrupted; it refuses to interrupt a live execution. Checkpoints are retained separately, while pending-task reruns use a new execution. A generic checkpoint-resume CLI is not exposed.
 
