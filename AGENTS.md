@@ -2,7 +2,7 @@
 
 Use English for source, tests, documentation and user-visible text. Prefer correctness, simplicity and maintainability. Preserve MPL-2.0 and existing user work. Approved project decisions govern scope; routine technical choices do not need extra approval.
 
-Corinthos now supplies prototype-based project workspaces and generic Python provider-process infrastructure. Project-local skills own the development process. Do not reintroduce legacy Engines, project-governance contracts, approval/publication gates or contract-derived context.
+Corinthos retains its prototype-based project workspaces, provider-process infrastructure and desktop GUI. The approved core under `src/corinthos/engine` adds SQLite task/attempt records, LangGraph routing, required Ponytail/Graphify actions and passive telemetry. Project-local skills supply model instructions; Python owns core routing and state. Do not reintroduce legacy governed state, project-governance contracts or additional approval/publication gates.
 
 Keep explicit project binding, isolated worker outputs, coordinated write claims, compact continuity before every cleanup and one shared runtime for multiple projects. Preserve ordinary input/path validation, cancellation/reaping and signed Update/runtime exclusion/recovery. Never migrate or delete incompatible legacy project state implicitly.
 

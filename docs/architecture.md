@@ -1,8 +1,26 @@
 ﻿# Implemented architecture
 
-The Python package composes workspace, local skills, isolated execution, continuity and installed-app Update. `application/service.py` exposes shared operations; CLI and bounded JSON-RPC adapters call them. The Tauri shell owns transport, native folder selection, health and the separate Update finish handoff. React supplies exactly Main and Project pages, shared branded navigation and temporary overlays.
+The Python package contains a reusable internal workflow core alongside the retained workspace, isolated-provider, continuity and installed-app Update components. `application/service.py` exposes shared operations; CLI and bounded JSON-RPC adapters call them. The Tauri shell owns transport, native folder selection, health and the separate Update finish handoff. React retains Main and Project pages, shared branded navigation and temporary overlays.
 
-`workspace.py` fills missing blueprint content and validates root-bound UUID metadata. All 17 selected skills ship under package resources with provenance. Existing source, instructions and context remain intact; incompatible legacy markers are refused without database migration. GUI project name/description are retained in workspace metadata and normal PROJECT context.
+## Internal workflow core
+
+`engine/store.py` owns root-bound application SQLite records for ideas, groups, ordered tasks, attempts and reports. Its namespace is `context_agents/corinthos/engine/`. Original task goals and acceptance criteria remain separate from appended correction instructions. Generated `task-description.md`, `implement-report.md` and `review-report.md` views retain the attempt history; editing those views does not update SQLite.
+
+`engine/workflow.py` executes the LangGraph implementation/review/guide loop through explicit worker requests. Each request carries canonical execution/project/group/task/attempt identities, loaded instructions, source-linked graph context and actual action receipts. `engine/provider.py` runs a declared native argument vector with a JSON stdin/stdout contract, timeout and process-tree cleanup. Provider phase success is distinct from independent review, task acceptance and integration.
+
+`core_tooling/guidance.py` loads exact pinned Ponytail main/review instruction bodies and validates resource digests. `core_tooling/graphify.py` invokes the pinned Graphify CLI in a child-specific environment. Indexes are isolated by project/worktree and source/content/configuration/version identity. Complete staging generations are published after source and artifact validation; queries select explicit graph paths and control Graphify's incidental metadata writes. A source change invalidates graph evidence. Graph structure supports impact analysis, while code inspection and tests establish correctness.
+
+`resources/workflows/cor3.json` and the selected skills declare the same Required Actions. Provider requests record which guidance loaded and which commands ran. These receipts establish delivery/execution, not that a model obeyed instructions. Deterministic CRUD and routing do not require an additional model or graph call.
+
+`engine/telemetry.py` observes operations through a bounded queue and separate SQLite telemetry tables. Usage normalization separates per-call observations from run/session summaries and labels reported, estimated and unknown data. Reports separate work from elapsed time and own usage from inclusive usage. Collection failures expose health/coverage without deciding workflow outcomes. Prompts, report bodies, raw query text, environment values and provider payloads are excluded from telemetry.
+
+LangGraph checkpoints are separate from application records; graph artifacts are derived data. Runtime agent events and a future Atlas UI are separate from source-code graph relationships. The core adds no evaluator twins and does not change the parked per-merge updater schedule.
+
+The same core/resources are exported by `tools/export_internal_engine.py` for [manual use](internal-engine.md), without a desktop, Git repository or project/runtime data. The existing desktop remains reusable; its current project interactions do not implicitly become the cor3 workflow.
+
+## Retained workspace and desktop
+
+`workspace.py` fills missing blueprint content and validates root-bound UUID metadata. All 19 bundled skills ship under package resources with provenance; the cor3 manifest selects its applicable reasoning skills. Existing source, instructions and context remain intact; incompatible legacy markers are refused without database migration. GUI project name/description are retained in workspace metadata and normal PROJECT context.
 
 `gui.py` composes explicit desktop requests through these existing boundaries. A detached `gui_worker.py` owns slow copying, preparation, provider waits, integration and publication; bounded per-user operation records expose actual status and errors. This is an operation lifecycle, not another Engine/governance framework. Each owner participates in runtime exclusion until its work is safe to release.
 

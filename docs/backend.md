@@ -2,6 +2,21 @@
 
 All project calls require an explicit `root`. Skill runs accept optional positive `group`, provider name or explicit command vector, `instruction`, relative `claims` and timeout. CLI help gives exact argument syntax. Protocol 2 uses bounded JSON-RPC 2.0 JSON Lines; handshake is required, mutations require request IDs and unknown/removed methods return method-not-found.
 
+## Internal core and read-only reports
+
+The `corinthos engine` CLI operates on the internal SQLite/LangGraph core. It initializes core state explicitly, manages idea/group/task/decision records, prepares manual worker context, records validated results, regenerates history views and runs the shared attempt loop. See the [command and provider guide](internal-engine.md). It does not silently import retained numbered Markdown task lists.
+
+| RPC method | Parameters | Result |
+| --- | --- | --- |
+| `engine.status` | `root` | Core initialization/project status |
+| `engine.report` | `root`, `run_id`; optional `budget` | Scoped operation/usage report with health and coverage |
+
+Both report consumers use the same Python query implementation. The native method allowlist and typed bridge admit these read-only methods for UI reuse. They do not dispatch a provider. Existing GUI conversation/task buttons retain their workspace interactions; a new cor3 execution UI is outside this change.
+
+Usage is nullable when unavailable. Per-call reported and estimated amounts remain separate, while run/session summaries keep their declared scope. A budget percentage requires a positive supplied denominator and is unrelated to completion or solution quality. Telemetry excludes prompts, completions, raw tool/provider payloads and environment values. Action receipts and task reports remain separate local operational records.
+
+## Retained workspace operations
+
 | RPC method | Parameters | Result |
 | --- | --- | --- |
 | `system.handshake` | `protocol_version` | Version and advertised methods |

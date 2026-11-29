@@ -1,0 +1,119 @@
+# Corinthos internal engine
+
+This is the reusable Python/SQLite/LangGraph core and its manual engineering skills. A standalone copy contains the same maintained source and pinned guidance as the Corinthos repository. The desktop, Git history, provider configuration, credentials and project/runtime data are excluded.
+
+## Install and start
+
+Use Python 3.12 or newer. From this folder:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\corinthos.exe engine --help
+```
+
+On POSIX, use `.venv/bin/python` and `.venv/bin/corinthos`. In the maintained repository, install `.[dev]` when development checks are needed. The separate manual distribution needs no Git repository. If its environment is already prepared, use the local console command directly.
+
+The standalone console accepts `corinthos engine ...` and `corinthos-engine ...`. Its optional `run.ps1` helper calls the local environment's `python -m corinthos.engine`; for example, `./run.ps1 status --root PROJECT`. The helper follows the machine's normal script policy.
+
+## Project records
+
+Initialize an existing project directory. Use absolute paths and keep the IDs returned by each command:
+
+```text
+corinthos engine init --root PROJECT
+corinthos engine idea add --root PROJECT --title "Application improvement"
+corinthos engine group add --root PROJECT --idea IDEA_ID --title "Independent group" --worktree WORKTREE
+corinthos engine task add --root PROJECT --group GROUP_ID --title "Change the behavior" --description "Original goal and required behavior"
+corinthos engine idea list --root PROJECT
+corinthos engine group list --root PROJECT
+corinthos engine task list --root PROJECT
+corinthos engine decision add --root PROJECT --title "Technical choice" --description "Decision and rationale"
+```
+
+The idea -> group -> ordered task hierarchy has no additional step level. Groups use explicit working directories; parallel execution requires independent worktrees. SQLite owns mutable lists, task definitions, attempts and report histories. Project knowledge can remain in ordinary `context/PROJECT.md`, `context/ARCHITECTURE.md`, `context/CURRENT_STATE.md`, README and development guidance.
+
+Core state lives below `context_agents/corinthos/engine/`. Keep its application database when backing up durable plans/history; generated Markdown files alone are not a complete restore. Checkpoints serve execution recovery, while graph artifacts are rebuildable derived context. Earlier numbered Markdown lists are not imported automatically.
+
+## Use a skill manually
+
+The `.agents/skills/` folder contains these maintained reasoning instructions:
+
+```text
+create-steps-list     create-feature       guide-feature
+implement-feature    review-feature       code-updater
+docs-updater         codemaster           validate-feature
+```
+
+For a task attempt:
+
+```text
+corinthos engine attempt --root PROJECT --task TASK_ID --instructions "Original task or focused correction"
+corinthos engine context --root PROJECT --stage implement-feature --task TASK_ID --attempt ATTEMPT_ID
+```
+
+Give the resulting request context to the chosen assistant along with the selected skill. Read the loaded instructions and source references. Relevant stages load pinned Ponytail main guidance, load its full review guidance for review, and execute scoped Graphify actions before returning context. Ponytail's entrypoint is instruction activation rather than a terminal executable; Graphify commands are actual child processes. Failed required actions are explicit.
+
+The context includes a `request_id`. Save the assistant's response as UTF-8 JSON:
+
+```json
+{
+  "status": "success",
+  "report": "What changed, the checks actually run, and remaining limitations."
+}
+```
+
+Record it through the core and regenerate readable history views:
+
+```text
+corinthos engine result --root PROJECT --request REQUEST_ID --file RESPONSE.json
+corinthos engine export --root PROJECT --task TASK_ID
+```
+
+Use `changes-needed` with nonempty `instructions` for a correction, or `blocked` when required work cannot proceed. Review workers report findings and do not edit the implementation. Implementation success is a phase result; independent review/guide routing establishes task acceptance. Original goals and acceptance criteria remain retained across attempts.
+
+For decomposition, use `--stage create-steps-list --group GROUP_ID`. Project/group stages can omit task/attempt IDs. Follow the context's schema for additional `tasks`, `findings` or correction fields. Preserve complete histories through codemaster's integration assessment.
+
+## Run through a command adapter
+
+```text
+corinthos engine run --root PROJECT --group GROUP_ID --command-json '["/absolute/provider","argument"]'
+corinthos engine report --root PROJECT --run-id RUN_ID
+corinthos engine report --root PROJECT --run-id RUN_ID --budget 100000
+corinthos engine report --root PROJECT --run-id RUN_ID --full
+corinthos engine cancel --root PROJECT --run-id RUN_ID
+corinthos engine recover --root PROJECT --run-id RUN_ID
+```
+
+The adapter is a native argument vector executed without a shell in the bound worktree. It receives one JSON request on stdin and returns one JSON response on stdout. The request includes the stage, task/attempt context, loaded `instructions`, graph context, `action_receipts` and explicit response instructions. The response requires `status` and `report`; optional `instructions`, `findings`, `tasks` and scoped `usage` follow that contract. Check `engine run --help` for timeout and attempt-limit arguments.
+
+Existing arbitrary Codex or Claude commands are not automatically JSON-protocol adapters. A wrapper may need to translate the request into the provider's supported invocation and return the result in this schema. Controlled real-process fixtures test the engine; they do not establish live provider behavior or billing accuracy. No provider account or credentials are copied into this distribution.
+
+When a provider actually exposes request-level usage, the response can include:
+
+```json
+{
+  "usage": {
+    "source": "reported",
+    "scope": "call",
+    "input_tokens": 100,
+    "output_tokens": 40
+  }
+}
+```
+
+Report only available measurements and their real scope. Opaque providers remain unknown; estimates stay labelled and cumulative session summaries do not become per-call usage. Reports separate elapsed latency, work, waiting evidence, retries and own/inclusive usage. A token-budget percentage uses the supplied denominator and does not measure task completion. Collector health/coverage exposes incomplete observations without changing task outcomes.
+
+Read-only desktop reports keep complete totals while bounding detail lists to fit the transport. `detail_counts` and `details_truncated` identify omitted detail; use the local CLI `--full` option for the complete operation history. `recover` acquires the engine ownership lock before marking abandoned observations interrupted; it refuses to interrupt a live execution. Checkpoints are retained separately, while pending-task reruns use a new execution. A generic checkpoint-resume CLI is not exposed.
+
+## Refresh and scope
+
+The deterministic command names `get-ideas`, `get-groups`, `add-group`, `rmv-group`, `add-decision` and `rmv-decision` are also available after `corinthos engine`, using the same arguments as their nested record operations. These commands query or transact SQLite without loading a model skill.
+
+Graphify uses local code extraction by default, with semantic/model backends disabled for that path. Index identity includes source/worktree/content and tool configuration/version. Source edits trigger refresh; separate groups use isolated generations. Graph results help locate relationships and potential impact, while code inspection and required tests establish correctness.
+
+Dynamic group admission, per-merge updater scheduling, Atlas/code visualization, hosted schedules and evaluator twins are outside this implementation. The retained Corinthos desktop is preserved for later core UI reuse. Offline fixture checks do not establish live Codex/Claude behavior or billing.
+
+To create another clean copy from the maintained repository, run `python tools/export_internal_engine.py NEW_EMPTY_FOLDER`. The exporter refuses nonempty destinations, validates pinned guidance/license digests, copies curated code/resources and writes `EXPORT-MANIFEST.json` with file hashes. Refresh by creating a fresh copy; project data is backed up separately.
+
+Corinthos code is MPL-2.0. Ponytail instructions retain MIT terms; Graphify retains Apache-2.0 and historical MIT notices. See `LICENSE`, `THIRD-PARTY.md` and `src/corinthos/resources/core_tooling/licenses/`.

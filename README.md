@@ -1,8 +1,8 @@
 # Corinthos
 
-Corinthos is a local Python application for project workspaces and project-local development skills. One installation serves multiple independent projects. Skills define planning, implementation, independent review, correction and orchestration; the backend supplies processes, isolation, persistence and installed-app Update.
+Corinthos is a local Python application with a reusable LangGraph workflow core, SQLite project memory, Ponytail engineering guidance, Graphify code retrieval and passive usage/timing reports. One installation serves multiple independent projects.
 
-This development snapshot replaces the former Engines, project contracts and approval/publication machinery. Legacy `.corinthos` and `.nukytera` project state is preserved and explicitly refused for execution. Use a separate prototype workspace; no automatic migration is supplied.
+The repository retains the existing two-page desktop, project-workspace operations and installed-app Update for reuse. The internal core has its own explicit CLI and data namespace. Legacy `.corinthos` and `.nukytera` project state is preserved; no automatic migration is supplied.
 
 ## Start from source
 
@@ -22,9 +22,30 @@ corinthos project open --root <absolute-project-path>
 corinthos skill list --root <absolute-project-path>
 ```
 
-Initialization fills missing blueprint files, including all 17 bundled skills. Existing repository content, context, custom instructions and customized skills remain intact. Project identity and compact continuity live in `context_agents/corinthos/`. Numbered artifacts use `task/task_N/` and `task_agents/task_N_agents/`.
+Workspace initialization fills missing blueprint files, including all 19 bundled skills. Existing repository content, context, custom instructions and customized skills remain intact. The retained workspace API uses `context_agents/corinthos/` for identity/continuity and numbered `task/task_N/` artifacts.
 
-## Run a local skill
+## Use the internal core
+
+```text
+corinthos engine init --root <absolute-project-path>
+corinthos engine idea add --root <project> --title "Improve the application"
+corinthos engine group add --root <project> --idea <idea-id> --title "Independent work" --worktree <working-directory>
+corinthos engine task add --root <project> --group <group-id> --title "Implement the change" --description "Goal and required behavior"
+corinthos engine run --root <project> --group <group-id> --command-json '["/absolute/provider","argument"]'
+corinthos engine report --root <project> --run-id <run-id>
+```
+
+The core executes ordered tasks through the shared implementation/review/guide attempt loop. Python owns state transitions; SQLite retains original goals, attempt instructions and report histories. LangGraph checkpoints live separately from application records. Parallel groups require independent working directories.
+
+Relevant skills and workflows explicitly load pinned Ponytail instruction bodies and run scoped Graphify commands before provider dispatch. Code-only graphs identify their source worktree/content generation. Generated Markdown exports and graph artifacts can be recreated from their authoritative sources.
+
+The command adapter accepts one JSON request on stdin and returns a JSON report on stdout. Existing arbitrary Codex/Claude command configurations may need an adapter to this contract. Controlled real-process fixtures verify the loop and synthetic usage accounting; live provider behavior and billing are not established by those fixtures. See [manual core use and provider contract](docs/internal-engine.md).
+
+Passive reports distinguish reported, estimated and unavailable usage, operation timing, retries and waiting evidence. Telemetry does not decide task outcomes. Dynamic group admission, per-merge updater scheduling, hosted schedules, Atlas and default evaluator twins remain outside this implementation.
+
+For a separate copy containing only the engine and manual skills, run `python tools/export_internal_engine.py <new-empty-folder>` from the maintained repository. The exporter excludes the GUI, `.git`, developer environments and project/runtime data, and retains license notices and file hashes. See [third-party attribution](docs/third-party.md).
+
+## Retained workspace skill execution
 
 Configure a native executable and its arguments as a JSON array. The executable receives a UTF-8 prompt on stdin, runs without a shell and must implement the selected skill. Choose arguments supported by your installed provider. Live Codex/Claude behavior has not been verified for this redesign.
 
@@ -64,6 +85,6 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-Current tests cover disposable workspace preservation, controlled real worker overlap/conflicts, skill artifacts, continuity/reopen and retained Update safeguards. Offline controlled providers do not establish live AI-provider correctness. CI additionally checks installed-wheel resources, platform/runtime packaging and the native bridge. No release publication or real user-project migration is part of this snapshot.
+Tests cover disposable workspace preservation, controlled real worker overlap/conflicts, core task attempts, actual pinned Graphify fixture commands, guidance delivery, scoped usage accounting and retained Update safeguards. Controlled providers do not establish live AI-provider correctness. CI also checks installed resources and the native bridge. The retained desktop interactions continue through their existing workspace API; the core/report interface is available for later UI integration. No release publication or real user-project migration is part of this snapshot.
 
-Licensed under [MPL-2.0](LICENSE).
+Corinthos is licensed under [MPL-2.0](LICENSE). Bundled guidance and tooling retain their [upstream licenses](docs/third-party.md).
