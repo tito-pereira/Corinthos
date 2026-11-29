@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 from corinthos.engine.execution_context import new_id
 from corinthos.filesystem import plain_path
@@ -77,12 +78,10 @@ class EngineStore:
             raise ValueError("Select an existing project directory.")
         base = root / "context_agents/corinthos/engine"
         plain_path(base)
-        base.mkdir(parents=True, exist_ok=True)
-        ignore = base / ".gitignore"
-        if not ignore.exists():
-            ignore.write_text("*\n", encoding="utf-8")
         database = base / "application.sqlite3"
         plain_path(database, file=True)
+        if database.exists():
+            return cls(root)
         project_id = new_id()
         marker = root / "context_agents/corinthos/state.json"
         if marker.is_file():
@@ -90,7 +89,16 @@ class EngineStore:
             value = json.loads(marker.read_text(encoding="utf-8"))
             if os.path.normcase(value.get("root", "")) != os.path.normcase(str(root)):
                 raise ValueError("Existing project metadata belongs to another directory.")
-            project_id = value["project_id"]
+            try:
+                project_id = str(UUID(value["project_id"]))
+            except (KeyError, TypeError, ValueError, AttributeError) as error:
+                raise ValueError("Existing project identity is incompatible and was preserved.") from error
+            if value.get("workspace_format") != 1:
+                raise ValueError("Existing project metadata has an incompatible format.")
+        base.mkdir(parents=True, exist_ok=True)
+        ignore = base / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("*\n", encoding="utf-8")
         with sqlite3.connect(database) as db:
             db.executescript(_SCHEMA)
             db.executemany(
@@ -194,7 +202,8 @@ class EngineStore:
                 "INSERT INTO engine_attempts(id,task_id,number,instructions) VALUES(?,?,?,?)",
                 (identifier, task_id, number, instructions or task["description"]),
             )
-        return self.attempts(task_id)[-1]
+            created = dict(db.execute("SELECT * FROM engine_attempts WHERE id=?", (identifier,)).fetchone())
+        return created
 
     def report(self, attempt_id, kind, body, outcome):
         if kind not in {"implementation", "review", "guide", "specification"}:

@@ -34,11 +34,8 @@ _SOURCE_EXCLUDES = [name + "/" for name in sorted(_IGNORED)] + [
 
 
 def _digest(path):
-    digest = hashlib.sha256()
     with Path(path).open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def _ignored(name):

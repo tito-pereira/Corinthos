@@ -2,7 +2,6 @@
 """Explicit JSON command adapter with owned process trees and bounded output."""
 
 import json
-import subprocess
 import tempfile
 import time
 from concurrent.futures import CancelledError
@@ -35,7 +34,7 @@ class CommandProvider:
         self.command = validate_command(command)
         self.timeout, self.name = timeout, name
 
-    def run(self, request, worktree, *, cancelled=lambda: False):
+    def run(self, request, worktree, *, cancelled=lambda: False, owner_fd=None):
         payload = json.dumps(request, ensure_ascii=True).encode("utf-8")
         if len(payload) > _LIMIT:
             raise ValueError("Provider request exceeds the supported context limit.")
@@ -48,7 +47,7 @@ class CommandProvider:
             source.seek(0)
             managed = start_process(
                 self.command, cwd=worktree, stdin=source, stdout=output, stderr=errors,
-                shell=False,
+                shell=False, owner_fd=owner_fd,
             )
             deadline = time.monotonic() + self.timeout
             try:
@@ -63,7 +62,7 @@ class CommandProvider:
                 if cancelled():
                     raise CancelledError("Engine execution cancelled.")
                 if managed.returncode != 0:
-                    raise subprocess.CalledProcessError(managed.returncode, self.command)
+                    raise RuntimeError(f"Provider exited with status {managed.returncode}.")
                 output.seek(0)
                 raw = output.read(_LIMIT + 1)
                 if len(raw) > _LIMIT:

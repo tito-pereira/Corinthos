@@ -24,3 +24,9 @@ def test_cancelled_provider_is_reaped(tmp_path):
     script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
     with pytest.raises(CancelledError):
         CommandProvider([sys.executable, str(script)]).run({}, tmp_path, cancelled=lambda: True)
+
+
+def test_provider_failure_does_not_echo_private_arguments(tmp_path):
+    with pytest.raises(RuntimeError, match="status 4") as failure:
+        CommandProvider([sys.executable, "-c", "raise SystemExit(4)", "private-canary"]).run({}, tmp_path)
+    assert "private-canary" not in str(failure.value)

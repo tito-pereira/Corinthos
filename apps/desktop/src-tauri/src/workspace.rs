@@ -10,6 +10,7 @@ const WORKSPACE_METHODS: &[&str] = &[
     "gui.projects", "gui.create", "gui.open", "gui.import", "gui.operation.get", "gui.operation.cancel",
     "gui.conversation.open", "gui.conversation.get", "gui.conversation.send", "gui.conversation.output",
     "gui.summary", "gui.execute", "gui.run.action", "gui.run.get", "gui.runs", "gui.provider.configure",
+    "engine.status", "engine.report",
 ];
 
 pub fn validate(method: &str, params: &Value) -> Result<(), &'static str> {
@@ -30,7 +31,8 @@ pub fn validate(method: &str, params: &Value) -> Result<(), &'static str> {
         }
     }
     let needs_root = method.starts_with("project.") || method.starts_with("skill.")
-        || method.starts_with("run.") || method.starts_with("continuity.") || method == "cleanup";
+        || method.starts_with("run.") || method.starts_with("continuity.")
+        || method.starts_with("engine.") || method == "cleanup";
     if (needs_root && !params.get("root").is_some_and(Value::is_string))
         || params.get("root").is_some_and(|root| !root.as_str().is_some_and(valid_root))
     {
@@ -79,6 +81,20 @@ mod tests {
         assert!(validate("skill.list", &json!([])).is_err());
         assert!(validate("system.diagnostics", &json!({})).is_ok());
         assert!(validate("system.diagnostics", &json!({"extra": true})).is_err());
+    }
+
+    #[test]
+    fn core_reports_require_a_local_root_and_do_not_admit_engine_execution() {
+        let root = if cfg!(windows) { "C:/project" } else { "/project" };
+        assert!(validate("engine.status", &json!({"root": root})).is_ok());
+        assert!(validate("engine.report", &json!({"root": root, "run_id": "run", "budget": 5000})).is_ok());
+        for method in ["engine.status", "engine.report"] {
+            assert!(validate(method, &json!({})).is_err(), "{method}");
+            assert!(validate(method, &json!({"root": "relative"})).is_err(), "{method}");
+        }
+        for method in ["engine.run", "engine.cancel", "engine.init", "engine.unknown"] {
+            assert!(validate(method, &json!({"root": root})).is_err(), "{method}");
+        }
     }
 
     #[test]

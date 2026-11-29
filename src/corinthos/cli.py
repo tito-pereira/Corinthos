@@ -13,6 +13,12 @@ from corinthos.runtime_gate import client_runtime
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["engine"]:
+        from corinthos.engine.cli import main as engine_main
+
+        with client_runtime():
+            return engine_main(argv[1:])
     parser = argparse.ArgumentParser(
         prog="corinthos", description="Local project workspaces and skills."
     )

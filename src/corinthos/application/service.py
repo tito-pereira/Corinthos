@@ -7,6 +7,7 @@ import platform
 from pathlib import Path
 
 from corinthos import __version__, continuity, gui, providers, runtime, updater, workspace
+from corinthos.engine import api as engine_api
 from corinthos.errors import IntegrityError
 from corinthos.skills import list_skills, show_skill
 from corinthos.user_state import read_state, update_state
@@ -56,6 +57,8 @@ def diagnostics():
 
 
 OPERATIONS = {
+    "engine.status": engine_api.status,
+    "engine.report": engine_api.report,
     "system.version": lambda: {"version": __version__},
     "system.diagnostics": diagnostics,
     "project.init": project_init,

@@ -15,6 +15,53 @@ export interface GuiOperation {
 export interface ChatMessage { role: "user" | "assistant"; text: string; status?: string; error?: string; operation_id?: string; run_id?: string; truncated?: boolean }
 export interface Conversation { conversation_id: string; kind: "main" | "project"; project: ProjectRef | null; messages: ChatMessage[]; omitted: number }
 export interface RunStatus { run_id: string; status: GuiOperation["status"]; integrated: boolean; error: string | null; output_tail?: string }
+export interface EngineIdea { id: string; title: string; description: string }
+export interface EngineGroup { id: string; idea_id: string; title: string; worktree: string; status: string }
+export interface EngineTask { id: string; group_id: string; title: string; description: string; acceptance: string; position: number; status: string }
+export interface EngineStatus {
+  project_id: string; root: string; ideas: EngineIdea[]; groups: EngineGroup[]; tasks: EngineTask[];
+  runs: { id: string; status: string; created_at: string; finished_at: string | null }[];
+  detail_counts: Record<string, number>; details_truncated: boolean;
+}
+export interface TokenCounts {
+  input_tokens: number | null; output_tokens: number | null;
+  cached_tokens: number | null; reasoning_tokens: number | null;
+}
+export interface TokenTotals extends TokenCounts { total_tokens: number | null; calls: number; partial_calls: number }
+export interface UsageObservation extends TokenCounts {
+  request_id: string; provider: string; model: string | null; session_id: string | null;
+  source: "reported" | "estimated" | "unknown"; scope: "call" | "run" | "session";
+  agent_run_id: string | null; operation_id: string;
+}
+export interface EngineUsage {
+  call_count: number; reported: TokenTotals; estimated: TokenTotals;
+  unknown_calls: number; summaries: UsageObservation[]; complete: boolean;
+}
+export interface EngineOperation {
+  project_id: string; run_id: string; group_id: string | null; task_id: string | null;
+  attempt_id: string | null; agent_run_id: string | null;
+  operation_id: string; parent_operation_id: string | null; execution_owner: string; owner_epoch: string;
+  kind: string; name: string | null; status: string;
+  started_at: number | null; ended_at: number | null; started_ns: number | null; ended_ns: number | null;
+  clock_domain: string; end_clock_domain: string | null;
+  duration_seconds: number | null; own_seconds: number | null;
+}
+export interface EngineReport {
+  run_id: string; project_id: string | null; elapsed_seconds: number | null; work_seconds: number;
+  operations: EngineOperation[];
+  agents: { agent_run_id: string; work_seconds: number; usage: EngineUsage; own_usage: EngineUsage; inclusive_usage: EngineUsage }[];
+  usage: EngineUsage;
+  budget: { tokens: number; reported_percent: number | null; estimated_percent: number | null } | null;
+  health: {
+    dropped: number; storage_errors: number; rejected: number; conflicts: number;
+    queued: number; pending: number; closed: boolean; unclosed_collectors: number;
+    complete: boolean; healthy: boolean;
+  };
+  coverage: { complete: boolean; usage_complete: boolean; historical_tail: "unknown" | "observed" };
+  by_kind: Record<string, { seconds: number; unknown: number }>;
+  observation_cutoff: number;
+  detail_counts: Record<string, number>; details_truncated: boolean;
+}
 export interface ProductUpdateStatus {
   operation_id: string | null; installed_version: string; candidate_version: string | null;
   phase: "IDLE" | "UNSUPPORTED" | "CHECKING" | "AVAILABLE" | "NO_UPDATE" | "STAGING" | "READY" | "WAITING_FOR_EXIT" | "INSTALLING" | "SUCCEEDED" | "ROLLED_BACK" | "RECOVERY_REQUIRED" | "FAILED" | "BUSY";
@@ -55,6 +102,10 @@ export const bridge = {
   runs: (project: ProjectRef) => gui<{runs: (RunStatus & {skill: string})[]}>("gui.runs", { project }),
   runAction: (project: ProjectRef, run_id: string, action: "apply" | "discard" | "cancel", summary = "") => gui<GuiOperation>("gui.run.action", { project, run_id, action, summary }),
   providerConfigure: (provider: string, command: string[]) => gui<{providers: ProviderStatus[]}>("gui.provider.configure", { provider, command }),
+  engineStatus: (root: string) => request<EngineStatus>("engine.status", { root }),
+  engineReport: (root: string, run_id: string, budget?: number) => request<EngineReport>("engine.report", {
+    root, run_id, ...(budget === undefined ? {} : { budget }),
+  }),
   updateCheck: () => request<ProductUpdateStatus>("update.check", {}),
   updateStart: (operation_id: string) => request<ProductUpdateStatus>("update.start", { operation_id }),
   updateStatus: (operation_id?: string) => request<ProductUpdateStatus>("update.status", operation_id ? { operation_id } : {}),

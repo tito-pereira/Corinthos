@@ -130,7 +130,6 @@ class Telemetry:
             if not isinstance(fields["clock_domain"], str) or len(fields["clock_domain"]) > 256:
                 raise ValueError("Invalid source clock domain.")
             payload = json.dumps(fields, sort_keys=True, separators=(",", ":"))
-            # A collector's local timestamp/domain is not part of a redelivered producer fact.
             semantic = {key: value for key, value in fields.items() if key != "clock_domain"}
             identity = json.dumps([kind, identities, semantic], sort_keys=True,
                                   separators=(",", ":"))
@@ -303,9 +302,11 @@ class Telemetry:
         operations, usages = self._operations(rows)
         usage = summarize_usage(usages)
         by_id = {row["operation_id"]: row for row in operations}
+        by_parent = {}
         for operation in operations:
-            children = [row for row in operations
-                        if row["parent_operation_id"] == operation["operation_id"]]
+            by_parent.setdefault(operation["parent_operation_id"], []).append(operation)
+        for operation in operations:
+            children = by_parent.get(operation["operation_id"], [])
             own = operation["duration_seconds"]
             if own is not None and children:
                 if any(row["started_ns"] is None or row["ended_ns"] is None
@@ -328,7 +329,7 @@ class Telemetry:
                 and len({row["clock_domain"] for row in complete_roots}) == 1):
             elapsed = (max(row["ended_ns"] for row in complete_roots)
                        - min(row["started_ns"] for row in complete_roots)) / 1_000_000_000
-        work_rows = [row for row in operations if row not in roots] or roots
+        work_rows = [row for row in operations if row["parent_operation_id"] in by_id] or roots
         work = sum(row["own_seconds"] for row in work_rows if row["own_seconds"] is not None)
         agents = []
         agent_ids = {row["agent_run_id"] for row in [*operations, *usages] if row["agent_run_id"]}

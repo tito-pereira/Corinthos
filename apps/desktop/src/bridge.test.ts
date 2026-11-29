@@ -31,3 +31,48 @@ describe("current GUI contracts", () => {
     expect(invoke).toHaveBeenLastCalledWith("finish_update", {operationId: "a".repeat(32)});
   });
 });
+
+describe("read-only core reports", () => {
+  it("keeps module loading inert and returns plain engine status", async () => {
+    vi.resetModules();
+    const { bridge: isolatedBridge } = await import("./bridge");
+    expect(invoke).not.toHaveBeenCalled();
+    const status = {project_id: "core-project", root: "C:/core", ideas: [], groups: [], tasks: [], runs: []};
+    invoke.mockResolvedValue(status);
+    expect(await isolatedBridge.engineStatus("C:/core")).toEqual(status);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("workspace_request", {
+      method: "engine.status", params: {root: "C:/core"},
+    });
+  });
+
+  it("binds reports to the requested root/run and preserves explicit budgets", async () => {
+    const report = {run_id: "core-run", project_id: "core-project", elapsed_seconds: null};
+    invoke.mockResolvedValue(report);
+    expect(await bridge.engineReport("C:/core", "core-run")).toEqual(report);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request", {
+      method: "engine.report", params: {root: "C:/core", run_id: "core-run"},
+    });
+    await bridge.engineReport("C:/original", "original-run", 0);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request", {
+      method: "engine.report", params: {root: "C:/original", run_id: "original-run", budget: 0},
+    });
+    await bridge.engineReport("C:/original", "original-run", 5000);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request", {
+      method: "engine.report", params: {root: "C:/original", run_id: "original-run", budget: 5000},
+    });
+  });
+
+  it("propagates read failures without dispatching work or fabricating a report", async () => {
+    invoke.mockRejectedValueOnce(new Error("Unknown engine run."));
+    const outcome = await bridge.engineReport("C:/core", "missing").then(
+      () => ({ succeeded: true, message: "" }),
+      (error: Error) => ({ succeeded: false, message: error.message }),
+    );
+    expect(outcome).toEqual({ succeeded: false, message: "Unknown engine run." });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("workspace_request", {
+      method: "engine.report", params: {root: "C:/core", run_id: "missing"},
+    });
+  });
+});
