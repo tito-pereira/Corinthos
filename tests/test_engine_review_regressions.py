@@ -10,6 +10,7 @@ from corinthos.core_tooling import ToolingError
 from corinthos.engine.execution_context import ExecutionContext
 from corinthos.engine.store import EngineStore
 from corinthos.engine.workflow import CoreEngine
+from corinthos.errors import IntegrityError
 
 
 def setup_project(root):
@@ -70,6 +71,36 @@ def test_dispatch_refuses_a_changed_worktree(tmp_path, monkeypatch):
                 ExecutionContext(store.project_id, "run", str(tmp_path)),
                 Provider(),
             )
+
+
+def test_dispatch_rechecks_ordinary_path_after_context_validation(tmp_path, monkeypatch):
+    store, _, group = setup_project(tmp_path)
+    task = store.add("task", group_id=group["id"], title="example", description="Keep behavior")
+    with CoreEngine(tmp_path) as engine:
+        prepared = engine.context("implement-feature", task_id=task["id"])
+        monkeypatch.setattr(engine, "context", lambda *_a, **_k: prepared)
+        monkeypatch.setattr(engine, "_validate_request", lambda _value: None)
+
+        def replaced_path(_path, **_kwargs):
+            raise IntegrityError("Working directory replaced with a link")
+
+        monkeypatch.setattr("corinthos.engine.workflow.plain_path", replaced_path)
+
+        class Provider:
+            name = "test"
+
+            def run(self, *_a, **_k):
+                pytest.fail("An unsafe working directory must not launch a provider")
+
+        with pytest.raises(IntegrityError, match="replaced"):
+            engine._phase(
+                "implement-feature",
+                {"task_index": 0, "attempt_id": prepared["attempt"]["id"]},
+                group,
+                ExecutionContext(store.project_id, "run", str(tmp_path)),
+                Provider(),
+            )
+        assert engine._request(prepared["request_id"])["status"] == "failed"
 
 
 def test_cancel_cannot_replace_a_concurrent_terminal_state(tmp_path, monkeypatch):

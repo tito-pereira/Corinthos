@@ -157,6 +157,7 @@ class CoreEngine:
             if group
             else (default_source if default_source.is_dir() else self.store.root)
         )
+        plain_path(worktree)
         context = replace(
             context,
             group_id=group_id,
@@ -505,6 +506,7 @@ class CoreEngine:
                     (json.dumps(prepared), prepared["request_id"]),
                 )
             try:
+                plain_path(Path(prepared["worktree"]))
                 response = provider.run(
                     prepared,
                     prepared["worktree"],

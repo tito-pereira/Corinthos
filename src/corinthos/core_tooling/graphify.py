@@ -101,8 +101,12 @@ class GraphService:
         if not isinstance(project_id, str) or not project_id or len(project_id) > 256:
             raise ToolingError("Supply a bounded project identity.")
         self.project_id = project_id
-        self.worktree = Path(worktree).resolve()
-        self.cache_root = Path(cache_root).resolve()
+        worktree = Path(worktree).absolute()
+        cache_root = Path(cache_root).absolute()
+        plain_path(worktree)
+        plain_path(cache_root)
+        self.worktree = worktree.resolve()
+        self.cache_root = cache_root.resolve()
         plain_path(self.worktree)
         plain_path(self.cache_root)
         if not self.worktree.is_dir():
@@ -119,6 +123,8 @@ class GraphService:
         self.cancel_event = cancel_event
 
     def _fingerprint(self):
+        plain_path(self.worktree)
+        plain_path(self.cache_root)
         digest = hashlib.sha256()
         revision = _revision(self.worktree)
         digest.update(
@@ -163,6 +169,8 @@ class GraphService:
             raise ToolingError("Graphify did not produce a valid graph artifact.") from error
 
     def _run(self, arguments, output):
+        plain_path(self.worktree)
+        plain_path(self.cache_root)
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise ToolingError("Graphify command was cancelled.")
         try:
