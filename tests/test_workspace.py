@@ -29,7 +29,7 @@ def test_initialize_packages_all_skills_and_preserves_local_content(tmp_path):
 
     assert first == second == open_project(project)
     assert first["workspace_format"] == 1
-    assert len(list((project / ".agents/skills").iterdir())) == 17
+    assert len(list((project / ".agents/skills").iterdir())) == 19
     assert (project / "repo/source.txt").read_text(encoding="utf-8") == "original source"
     assert (project / "context/PROJECT.md").read_text(encoding="utf-8") == "Custom purpose"
     assert (project / "AGENTS.md").read_text(encoding="utf-8") == "Custom instructions"
@@ -41,8 +41,8 @@ def test_initialize_packages_all_skills_and_preserves_local_content(tmp_path):
 def test_blueprint_inventory_and_normalized_cleanup_boundaries():
     blueprint = files("corinthos.resources").joinpath("blueprint")
     inventory = json.loads(blueprint.joinpath("provenance.json").read_text(encoding="utf-8"))
-    assert len(inventory["files"]) == 20
-    assert sum(row["path"].endswith("/SKILL.md") for row in inventory["files"]) == 17
+    assert len(inventory["files"]) == 22
+    assert sum(row["path"].endswith("/SKILL.md") for row in inventory["files"]) == 19
     for row in inventory["files"]:
         data = blueprint.joinpath(row["path"]).read_bytes()
         assert hashlib.sha256(data).hexdigest() == row["sha256"]
@@ -51,7 +51,6 @@ def test_blueprint_inventory_and_normalized_cleanup_boundaries():
     for name, action in (
         ("clean-reports", "reports"),
         ("orchestrator", "group"),
-        ("docs-updater", "planning"),
     ):
         text = blueprint.joinpath(f".agents/skills/{name}/SKILL.md").read_text(encoding="utf-8")
         assert f"corinthos cleanup {action}" in text

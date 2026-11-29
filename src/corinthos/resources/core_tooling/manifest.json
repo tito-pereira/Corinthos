@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "ponytail": {
+    "version": "5.3.3",
+    "source_url": "https://github.com/DietrichGebert/ponytail",
+    "main": {
+      "path": "ponytail/SKILL.md",
+      "sha256": "f18008471528f0adde90a560d053f85935eed5cee26c447b7177ad24472bcf32"
+    },
+    "review": {
+      "path": "ponytail/review/SKILL.md",
+      "sha256": "affa0eedca467b58699fafbea28f6f85352aa3e7f23785964bf42f029a291504"
+    }
+  },
+  "graphify": {
+    "distribution": "graphifyy",
+    "version": "0.9.102",
+    "source_url": "https://github.com/Graphify-Labs/graphify/tree/v0.9.102"
+  },
+  "assets": [
+    {
+      "path": "ponytail/SKILL.md",
+      "sha256": "f18008471528f0adde90a560d053f85935eed5cee26c447b7177ad24472bcf32",
+      "kind": "guidance"
+    },
+    {
+      "path": "ponytail/review/SKILL.md",
+      "sha256": "affa0eedca467b58699fafbea28f6f85352aa3e7f23785964bf42f029a291504",
+      "kind": "guidance"
+    },
+    {
+      "path": "licenses/ponytail/LICENSE",
+      "sha256": "f1af4301bd3b85026965f9f1cfa101b9bfd73a75c6b92f7a2a72bab5768abd36",
+      "kind": "license"
+    },
+    {
+      "path": "licenses/graphify/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "kind": "license"
+    },
+    {
+      "path": "licenses/graphify/LICENSE-MIT",
+      "sha256": "36ecff6bbb97aca1be64e95f42538cf796adde5864edac583e620643c096931a",
+      "kind": "license"
+    },
+    {
+      "path": "licenses/graphify/NOTICE",
+      "sha256": "3448ea175bba09f6fed8a743000139fb4c7112de83f164355b5540b158576621",
+      "kind": "license"
+    }
+  ]
+}

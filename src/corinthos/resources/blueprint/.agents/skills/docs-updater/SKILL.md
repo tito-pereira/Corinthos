@@ -1,19 +1,27 @@
 ---
 name: docs-updater
-description: Update the necessary project's documentation to take into account the recently made changes.
+description: Update durable project documentation using accepted source and implementation evidence.
 ---
 
 # Docs Updater
 
-## Usage Guidelines
-1. You do not have any permission to do or change any part of the implementation yourself.
-2. You may update Markdown documentation and invoke the required continuity-preserving cleanup command; do not change product implementation.
+## Required Actions
+
+1. Run `corinthos engine context --root PROJECT --stage docs-updater`, adding `--attempt ATTEMPT_ID` when supplied. Project-scoped operations may also receive `--group GROUP_ID` or `--task TASK_ID`. Replace placeholders with the bound identifiers.
+2. Require successful `ponytail.load` in full mode, `graph.ensure` and `graph.query` receipts. Read the actual loaded instruction body and source-linked graph context.
+3. If the engine already supplied this context, verify its current request, project/worktree, task/attempt and source-generation binding instead of launching duplicate actions. Written slash syntax or another worker's receipt is not current activation evidence.
+4. Report missing, failed or stale required actions before proceeding. Python owns refresh, retry and any documented not-applicable outcome.
 
 ## Workflow
-1. Read "task/implementation-groups.md", where you will find all the implementations that have been made after the current documentation was made.
-2. Use $analyze-architecture to understand the current project, what and where exactly do the recent changes affect documentation.
-3. Do the appropriate documentation changes into "context/CURRENT_STATE.md", "context/ARCHITECTURE.md" and "context/PROJECT.md" based on the analysis made. Delete or replace old documentation if they no longer represent the current project.
-4. If there is a github repo connected to the project, do the appropriate changes into that github repo README.md based on the analysis and implementations made.
-5. Preserve completed/pending work, blockers, verification, resume information and unrelated pending decisions, then run `corinthos cleanup planning --root <project> --summary "<concise outcome and resume information>"`. The command consolidates before resetting planning files and clearing task_agents. Stop on failure; do not clear them directly.
-6. Do the appropriate documentation changes into the "context_agents/" folder. Delete or replace old documentation if they no longer represent the current project. Preserve `context_agents/corinthos/`, which contains durable application continuity.
-7. Report back to the User or caller skill.
+
+1. Read accepted implementation/review/integration evidence and the exact source snapshot the documentation describes.
+2. Update context/PROJECT.md, context/ARCHITECTURE.md, context/CURRENT_STATE.md, README and relevant supporting documentation as needed. Date capability snapshots and distinguish implemented behavior from plans.
+3. Preserve necessary technical detail, rationale, source provenance, active-worker context and user sections. Concise prose must remain complete.
+4. Do not edit implementation code, change SQLite state by editing generated Markdown or delete evidence before codemaster consumes it. Python owns retention and cleanup.
+5. A prose-only formatting operation may receive an explicit not-applicable graph disposition from Python. Never silently omit required actions or claim an unexecuted query.
+
+## Response and Manual Use
+
+Return one JSON object with `status` (success, changes-needed or blocked) and Markdown prose in `report`. Use the additional fields requested by the supplied schema; do not put prose outside the JSON object. Report usage only when actually available from the provider.
+
+For manual use, save the response as RESPONSE.json and run `corinthos engine result --root PROJECT --request REQUEST_ID --file RESPONSE.json`, using the request ID returned by context. Python validates and persists the result in SQLite. Regenerate readable attempt histories with `corinthos engine export --root PROJECT --task TASK_ID`; editing an export does not change the stored record.

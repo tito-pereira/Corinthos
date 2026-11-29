@@ -23,7 +23,7 @@ def test_local_skill_customization_and_group_artifacts(tmp_path):
 
     prompt = build_prompt(tmp_path, "review-feature", group=3, instruction="Independent review")
 
-    assert len(list_skills(tmp_path)) == 17
+    assert len(list_skills(tmp_path)) == 19
     assert show_skill(tmp_path, "review-feature")["description"] == "Local review"
     assert "Read evidence first." in prompt
     assert "task/task_3" in prompt

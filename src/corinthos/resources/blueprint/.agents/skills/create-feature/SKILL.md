@@ -1,13 +1,26 @@
 ---
 name: create-feature
-description: Read the wanted implementations to be made into the project and convert them into real technical software tasks.
+description: Turn a selected Corinthos task into scoped implementation instructions.
 ---
 
 # Create Feature
 
+## Required Actions
+
+1. Run `corinthos engine context --root PROJECT --stage create-feature --task TASK_ID`, adding `--attempt ATTEMPT_ID` when supplied. Project-scoped operations may also receive `--group GROUP_ID` or `--task TASK_ID`. Replace placeholders with the bound identifiers.
+2. Require successful `ponytail.load` in full mode, `graph.ensure` and `graph.query` receipts. Read the actual loaded instruction body and source-linked graph context.
+3. If the engine already supplied this context, verify its current request, project/worktree, task/attempt and source-generation binding instead of launching duplicate actions. Written slash syntax or another worker's receipt is not current activation evidence.
+4. Report missing, failed or stale required actions before proceeding. Python owns refresh, retry and any documented not-applicable outcome.
+
 ## Workflow
-1. You will receive a number from your caller skill agent.
-2. In "task/task_?/implementation-steps.md", with "?" being the number you received, look for the next unchecked or the next not implemented feature.
-3. In case of uncertainty or lack of information, check for all the implementation steps and use $analyze-architecture to see what steps have actually been made and what is the next one in line.
-4. Interpret and convert that implementation step into technical software tasks.
-5. Write the prompt for the execution of those technical software tasks, in order, into "task/task_?/task-description.md", with "?" being the number you received.
+
+1. Read the original task, acceptance criteria, ordered group context and any existing attempt history supplied from SQLite.
+2. Specify the smallest complete implementation that meets the requirements, including affected callers, tests, configuration and exports. Inspect real code where the graph leaves uncertainty.
+3. Preserve the original goal. Name unresolved questions or dependencies instead of silently changing scope or selecting another unchecked item.
+4. Return concrete execution instructions in `instructions` and the rationale or blockers in `report`. Python owns attempt creation and task routing.
+
+## Response and Manual Use
+
+Return one JSON object with `status` (success, changes-needed or blocked) and Markdown prose in `report`. Use the additional fields requested by the supplied schema; do not put prose outside the JSON object. Report usage only when actually available from the provider.
+
+For manual use, save the response as RESPONSE.json and run `corinthos engine result --root PROJECT --request REQUEST_ID --file RESPONSE.json`, using the request ID returned by context. Python validates and persists the result in SQLite. Regenerate readable attempt histories with `corinthos engine export --root PROJECT --task TASK_ID`; editing an export does not change the stored record.

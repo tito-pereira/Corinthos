@@ -1,19 +1,27 @@
 ---
 name: review-feature
-description: Independently review the technical software features, described in "task/task_?/task-description.md" and "task/task_?/task-improvement.md", implemented into the corresponding project by another agent.
+description: Independently review the bound Corinthos task attempt without editing its implementation.
 ---
 
 # Review Feature
 
-## Mandatory Rules
-1. You do not have any permission to change any of the implementations. You just observe and review the implementations made.
-2. You have permission to write your observations and recommendations into "task/task_?/review-report.md".
+## Required Actions
+
+1. Run `corinthos engine context --root PROJECT --stage review-feature --task TASK_ID`, adding `--attempt ATTEMPT_ID` when supplied. Project-scoped operations may also receive `--group GROUP_ID` or `--task TASK_ID`. Replace placeholders with the bound identifiers.
+2. Require successful `ponytail.load` in full mode, `graph.ensure` and `graph.query` receipts. Read the actual loaded instruction body and source-linked graph context. For review-feature, both complete main and complete review instruction bodies must be loaded; a pointer to /ponytail-review is insufficient.
+3. If the engine already supplied this context, verify its current request, project/worktree, task/attempt and source-generation binding instead of launching duplicate actions. Written slash syntax or another worker's receipt is not current activation evidence.
+4. Report missing, failed or stale required actions before proceeding. Python owns refresh, retry and any documented not-applicable outcome.
 
 ## Workflow
-1. You will receive a number from your caller skill agent. You will operate in "task/task_?/", with "?" being the number you received.
-2. If "task/task_?/task-improvement.md" is not empty, consider the checked implementations of "task/task_?/task-improvement.md" as already done and to be used for reference, and only review unchecked implementations. If none remain, report "No pending corrections.".
-3. If "task/task_?/task-improvement.md" is empty, read the technical implementation description given in "task/task_?/task-description.md".
-4. Another agent will implement the features, and you will only observe, analyze and review their work.
-5. Read the "task/task_?/implement-report.md" report first. Look only for concrete flaws, errors and defects with concrete consequences. Consult relevant architecture/context only when needed to resolve a specific uncertainty.
-6. Independently assess the evidence, rerun checks only for a specific unresolved concern.
-7. Report everything you see as an error into "task/task_?/review-report.md". You are allowed to report "No actionable findings" for a clean report. Put the latest changes and verification results under "## Current status". Preserve previous runs under "## History".
+
+1. Read the implementation report, original goal/acceptance criteria, current attempt instructions and earlier findings.
+2. Review independently. Inspect the actual diff, connected callers and tests, using graph evidence to identify affected areas. Do not modify implementation code.
+3. Report concrete defects with a reproducible case and practical consequence in `findings`. Distinguish extracted relationships from inferred ones; neither replaces inspecting source.
+4. Reuse valid check evidence. Rerun a check for a specific unresolved concern and report what was actually checked.
+5. Return a supported success, changes-needed or blocked status. A clean review may say No actionable findings; it does not authorize merging. Put Ponytail's full review prose inside the JSON `report` field.
+
+## Response and Manual Use
+
+Return one JSON object with `status` (success, changes-needed or blocked) and Markdown prose in `report`. Use the additional fields requested by the supplied schema; do not put prose outside the JSON object. Report usage only when actually available from the provider.
+
+For manual use, save the response as RESPONSE.json and run `corinthos engine result --root PROJECT --request REQUEST_ID --file RESPONSE.json`, using the request ID returned by context. Python validates and persists the result in SQLite. Regenerate readable attempt histories with `corinthos engine export --root PROJECT --task TASK_ID`; editing an export does not change the stored record.

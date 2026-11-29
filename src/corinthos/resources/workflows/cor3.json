@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "name": "cor3",
+  "stages": {
+    "create-steps-list": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "group"
+    },
+    "create-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task"
+    },
+    "implement-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task"
+    },
+    "review-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task"
+    },
+    "guide-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task",
+      "not_applicable_when": [
+        "Returning an already-supported success without analyzing new code or writing correction instructions"
+      ]
+    },
+    "code-updater": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project"
+    },
+    "docs-updater": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project",
+      "not_applicable_when": [
+        "Prose-only formatting without source or architecture claims"
+      ]
+    },
+    "codemaster": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project",
+      "not_applicable_when": [
+        "Deterministic integration without model-driven code or reasoning"
+      ]
+    },
+    "validate-feature": {
+      "required_actions": [
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": null,
+      "scope": "group",
+      "deterministic": true
+    },
+    "get-ideas": {
+      "required_actions": [],
+      "deterministic": true
+    },
+    "get-groups": {
+      "required_actions": [],
+      "deterministic": true
+    },
+    "add-group": {
+      "required_actions": [],
+      "deterministic": true
+    },
+    "rmv-group": {
+      "required_actions": [],
+      "deterministic": true
+    },
+    "add-decision": {
+      "required_actions": [],
+      "deterministic": true
+    },
+    "rmv-decision": {
+      "required_actions": [],
+      "deterministic": true
+    }
+  }
+}

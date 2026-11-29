@@ -1,1 +1,3 @@
 src/corinthos/resources/blueprint/** text eol=lf
+src/corinthos/resources/core_tooling/ponytail/** -text
+src/corinthos/resources/core_tooling/licenses/** -text
