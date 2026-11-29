@@ -43,9 +43,14 @@ def test_initialization_preserves_an_incompatible_database(tmp_path):
     database = base / "application.sqlite3"
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE engine_meta(key TEXT PRIMARY KEY,value TEXT)")
-        db.executemany("INSERT INTO engine_meta VALUES(?,?)", [
-            ("schema", "different"), ("root", str(tmp_path)), ("project_id", "existing"),
-        ])
+        db.executemany(
+            "INSERT INTO engine_meta VALUES(?,?)",
+            [
+                ("schema", "different"),
+                ("root", str(tmp_path)),
+                ("project_id", "existing"),
+            ],
+        )
     before = database.read_bytes()
     with pytest.raises(ValueError, match="schema"):
         EngineStore.initialize(tmp_path)

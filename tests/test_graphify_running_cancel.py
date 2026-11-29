@@ -10,7 +10,9 @@ from corinthos.core_tooling import GraphService, ToolingError
 from corinthos.core_tooling import graphify as graph_module
 
 
-def test_running_graph_cancellation_reaps_child_and_releases_generation_lease(tmp_path, monkeypatch):
+def test_running_graph_cancellation_reaps_child_and_releases_generation_lease(
+    tmp_path, monkeypatch
+):
     source = tmp_path / "source"
     source.mkdir()
     (source / "sample.py").write_text("def sample():\n    return 1\n", encoding="utf-8")
@@ -21,11 +23,16 @@ def test_running_graph_cancellation_reaps_child_and_releases_generation_lease(tm
     started = []
 
     def slow_child(command, **kwargs):
-        child = original_start([
-            sys.executable, "-I", "-c",
-            "import sys,time;from pathlib import Path;Path(sys.argv[1]).write_text('started');time.sleep(60)",
-            str(marker),
-        ], **kwargs)
+        child = original_start(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys,time;from pathlib import Path;Path(sys.argv[1]).write_text('started');time.sleep(60)",
+                str(marker),
+            ],
+            **kwargs,
+        )
         started.append(child)
         return child
 

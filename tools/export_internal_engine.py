@@ -9,20 +9,45 @@ import stat
 from pathlib import Path, PurePosixPath
 
 _BASE_MODULES = (
-    "__init__.py", "_paths.py", "errors.py", "filesystem.py", "process_control.py",
-    "providers.py", "user_state.py", "resources/__init__.py",
+    "__init__.py",
+    "_paths.py",
+    "errors.py",
+    "filesystem.py",
+    "process_control.py",
+    "providers.py",
+    "user_state.py",
+    "resources/__init__.py",
 )
 _ENGINE_MODULES = (
-    "__init__.py", "__main__.py", "cli.py", "workflow.py", "store.py", "provider.py",
-    "execution_context.py", "telemetry.py", "usage.py", "api.py",
+    "__init__.py",
+    "__main__.py",
+    "cli.py",
+    "workflow.py",
+    "store.py",
+    "provider.py",
+    "execution_context.py",
+    "telemetry.py",
+    "usage.py",
+    "api.py",
 )
 _SKILLS = (
-    "create-steps-list", "create-feature", "guide-feature", "implement-feature",
-    "review-feature", "code-updater", "docs-updater", "codemaster", "validate-feature",
+    "create-steps-list",
+    "create-feature",
+    "guide-feature",
+    "implement-feature",
+    "review-feature",
+    "code-updater",
+    "docs-updater",
+    "codemaster",
+    "validate-feature",
 )
 _REQUIRED_ASSETS = {
-    "ponytail/SKILL.md", "ponytail/review/SKILL.md", "licenses/ponytail/LICENSE",
-    "licenses/graphify/LICENSE", "licenses/graphify/LICENSE-MIT", "licenses/graphify/NOTICE",
+    "ponytail/SKILL.md",
+    "ponytail/review/SKILL.md",
+    "licenses/ponytail/LICENSE",
+    "licenses/graphify/LICENSE",
+    "licenses/graphify/LICENSE-MIT",
+    "licenses/graphify/NOTICE",
 }
 
 
@@ -34,9 +59,12 @@ def _plain(path, *, file=False):
         except FileNotFoundError:
             continue
         expected = stat.S_ISREG if file and current == path else stat.S_ISDIR
-        if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
-                or not expected(info.st_mode)
-                or (file and current == path and info.st_nlink != 1)):
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & 0x400
+            or not expected(info.st_mode)
+            or (file and current == path and info.st_nlink != 1)
+        ):
             raise ValueError("Use ordinary local source and destination paths without links.")
     return path
 
@@ -103,7 +131,9 @@ def _inputs(source):
     for directory in ("engine", "core_tooling"):
         root = _plain(source / package / directory)
         for path in sorted(root.rglob("*.py")):
-            if any(part in {"__pycache__", ".git", ".venv"} for part in path.relative_to(root).parts):
+            if any(
+                part in {"__pycache__", ".git", ".venv"} for part in path.relative_to(root).parts
+            ):
                 continue
             read(path.relative_to(source).as_posix())
     read("LICENSE")
@@ -112,8 +142,11 @@ def _inputs(source):
     payload["THIRD-PARTY.md"] = notices.replace(b"(../LICENSE)", b"(LICENSE)")
     resource_root = package + "resources/core_tooling/"
     manifest = json.loads(read(resource_root + "manifest.json"))
-    if (manifest.get("schema_version") != 1 or manifest.get("ponytail", {}).get("version") != "5.3.3"
-            or manifest.get("graphify", {}).get("version") != "0.9.102"):
+    if (
+        manifest.get("schema_version") != 1
+        or manifest.get("ponytail", {}).get("version") != "5.3.3"
+        or manifest.get("graphify", {}).get("version") != "0.9.102"
+    ):
         raise ValueError("Unsupported pinned core-tooling manifest.")
     declared = set()
     for asset in manifest["assets"]:
@@ -132,14 +165,14 @@ def _inputs(source):
         data = read(package + "resources/blueprint/" + relative)
         payload[relative] = data
     payload["pyproject.toml"] = _pyproject(_version(payload[package + "__init__.py"]))
-    payload["run.ps1"] = b'''# SPDX-License-Identifier: MPL-2.0
+    payload["run.ps1"] = b"""# SPDX-License-Identifier: MPL-2.0
 $enginePython = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $enginePython)) {
     throw 'Create .venv and install this folder first; see README.md.'
 }
 & $enginePython -m corinthos.engine @args
 exit $LASTEXITCODE
-'''
+"""
     payload[".gitignore"] = b".venv/\n__pycache__/\n*.py[cod]\n*.egg-info/\nbuild/\ndist/\n"
     return payload
 
@@ -158,8 +191,10 @@ def export_engine(source_repo, destination):
     inventory = {
         "schema_version": 1,
         "distribution": "corinthos-internal-engine",
-        "files": [{"path": path, "sha256": hashlib.sha256(data).hexdigest()}
-                  for path, data in sorted(payload.items())],
+        "files": [
+            {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
+            for path, data in sorted(payload.items())
+        ],
     }
     target.mkdir(parents=True, exist_ok=True)
     for relative, data in sorted(payload.items()):
@@ -170,8 +205,11 @@ def export_engine(source_repo, destination):
     manifest_data = (json.dumps(inventory, indent=2) + "\n").encode("utf-8")
     with (target / "EXPORT-MANIFEST.json").open("xb") as output:
         output.write(manifest_data)
-    return {"destination": str(target), "files": len(payload),
-            "manifest_sha256": hashlib.sha256(manifest_data).hexdigest()}
+    return {
+        "destination": str(target),
+        "files": len(payload),
+        "manifest_sha256": hashlib.sha256(manifest_data).hexdigest(),
+    }
 
 
 def main(argv=None):

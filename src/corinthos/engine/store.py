@@ -61,7 +61,9 @@ class EngineStore:
         self.database = self.base / "application.sqlite3"
         plain_path(self.database, file=True)
         if not self.database.is_file():
-            raise ValueError("Initialize this engine project first: corinthos engine init --root PATH")
+            raise ValueError(
+                "Initialize this engine project first: corinthos engine init --root PATH"
+            )
         with self.connect() as db:
             metadata = dict(db.execute("SELECT key, value FROM engine_meta"))
         if metadata.get("schema") != "1" or os.path.normcase(metadata.get("root", "")) != (
@@ -92,7 +94,9 @@ class EngineStore:
             try:
                 project_id = str(UUID(value["project_id"]))
             except (KeyError, TypeError, ValueError, AttributeError) as error:
-                raise ValueError("Existing project identity is incompatible and was preserved.") from error
+                raise ValueError(
+                    "Existing project identity is incompatible and was preserved."
+                ) from error
             if value.get("workspace_format") != 1:
                 raise ValueError("Existing project metadata has an incompatible format.")
         base.mkdir(parents=True, exist_ok=True)
@@ -126,7 +130,9 @@ class EngineStore:
         order = "position, rowid" if kind == "task" else "rowid"
         sql = f"SELECT * FROM {table}" + (f" WHERE {where}" if where else "")
         with self.connect() as db:
-            return [dict(row) for row in db.execute(sql + f" ORDER BY {order}", tuple(filters.values()))]
+            return [
+                dict(row) for row in db.execute(sql + f" ORDER BY {order}", tuple(filters.values()))
+            ]
 
     def get(self, kind, record_id):
         rows = self.list(kind, id=record_id)
@@ -172,8 +178,10 @@ class EngineStore:
         return self.get(kind, fields["id"])
 
     def update(self, kind, record_id, **fields):
-        lock = nullcontext() if fields.keys() == {"status"} else (
-            file_lock(self.base / "run.lock", blocking=False)
+        lock = (
+            nullcontext()
+            if fields.keys() == {"status"}
+            else (file_lock(self.base / "run.lock", blocking=False))
         )
         with lock:
             return self._update(kind, record_id, **fields)
@@ -203,14 +211,19 @@ class EngineStore:
             with self.connect() as db:
                 db.execute(f"DELETE FROM {_TABLES[kind]} WHERE id=?", (record_id,))
         except sqlite3.IntegrityError as error:
-            raise ValueError("Dependent records retain this history; remove unused records only.") from error
+            raise ValueError(
+                "Dependent records retain this history; remove unused records only."
+            ) from error
         return {"removed": record_id}
 
     def attempts(self, task_id):
         with self.connect() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT * FROM engine_attempts WHERE task_id=? ORDER BY number", (task_id,)
-            )]
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM engine_attempts WHERE task_id=? ORDER BY number", (task_id,)
+                )
+            ]
 
     def attempt(self, task_id, instructions=None):
         task = self.get("task", task_id)
@@ -224,7 +237,9 @@ class EngineStore:
                 "INSERT INTO engine_attempts(id,task_id,number,instructions) VALUES(?,?,?,?)",
                 (identifier, task_id, number, instructions or task["description"]),
             )
-            created = dict(db.execute("SELECT * FROM engine_attempts WHERE id=?", (identifier,)).fetchone())
+            created = dict(
+                db.execute("SELECT * FROM engine_attempts WHERE id=?", (identifier,)).fetchone()
+            )
         return created
 
     def report(self, attempt_id, kind, body, outcome):
@@ -240,19 +255,30 @@ class EngineStore:
 
     def reports(self, attempt_id):
         with self.connect() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT * FROM engine_reports WHERE attempt_id=? ORDER BY rowid", (attempt_id,)
-            )]
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM engine_reports WHERE attempt_id=? ORDER BY rowid", (attempt_id,)
+                )
+            ]
 
     def new_run(self, context):
         with self.connect() as db:
-            db.execute("INSERT INTO engine_runs VALUES(?,?,?,?,NULL)", (
-                context.run_id, "running", json.dumps(context.metadata()), now(),
-            ))
+            db.execute(
+                "INSERT INTO engine_runs VALUES(?,?,?,?,NULL)",
+                (
+                    context.run_id,
+                    "running",
+                    json.dumps(context.metadata()),
+                    now(),
+                ),
+            )
 
     def finish_run(self, run_id, status):
         with self.connect() as db:
-            db.execute("UPDATE engine_runs SET status=?,finished_at=? WHERE id=?", (status, now(), run_id))
+            db.execute(
+                "UPDATE engine_runs SET status=?,finished_at=? WHERE id=?", (status, now(), run_id)
+            )
 
     def run(self, run_id):
         with self.connect() as db:
@@ -263,15 +289,20 @@ class EngineStore:
 
     def export_task(self, task_id):
         task = self.get("task", task_id)
-        bodies = {name: f"# {task['title']}\n" for name in (
-            "task-description.md", "implement-report.md", "review-report.md"
-        )}
-        bodies["task-description.md"] += f"\nOriginal goal:\n{task['description']}\n\nAcceptance:\n{task['acceptance']}\n"
+        bodies = {
+            name: f"# {task['title']}\n"
+            for name in ("task-description.md", "implement-report.md", "review-report.md")
+        }
+        bodies["task-description.md"] += (
+            f"\nOriginal goal:\n{task['description']}\n\nAcceptance:\n{task['acceptance']}\n"
+        )
         for attempt in self.attempts(task_id):
             heading = f"\n## Attempt {attempt['number']}\n"
             bodies["task-description.md"] += heading + attempt["instructions"] + "\n"
             for report in self.reports(attempt["id"]):
-                name = {"implementation": "implement-report.md", "review": "review-report.md"}.get(report["kind"])
+                name = {"implementation": "implement-report.md", "review": "review-report.md"}.get(
+                    report["kind"]
+                )
                 if name:
                     bodies[name] += heading + report["body"] + f"\nOutcome: {report['outcome']}\n"
         directory = self.base / "exports" / task_id

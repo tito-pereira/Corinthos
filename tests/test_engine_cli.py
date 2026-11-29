@@ -11,11 +11,39 @@ def test_standalone_cli_and_shared_queries_use_the_same_project(tmp_path, capsys
     project = json.loads(capsys.readouterr().out)
     assert standalone(["idea", "add", *root, "--title", "Goal"]) == 0
     idea = json.loads(capsys.readouterr().out)
-    assert standalone(["group", "add", *root, "--idea", idea["id"], "--title", "Independent",
-                       "--worktree", str(tmp_path)]) == 0
+    assert (
+        standalone(
+            [
+                "group",
+                "add",
+                *root,
+                "--idea",
+                idea["id"],
+                "--title",
+                "Independent",
+                "--worktree",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
     group = json.loads(capsys.readouterr().out)
-    assert standalone(["task", "add", *root, "--group", group["id"], "--title", "Task",
-                       "--description", "Original"]) == 0
+    assert (
+        standalone(
+            [
+                "task",
+                "add",
+                *root,
+                "--group",
+                group["id"],
+                "--title",
+                "Task",
+                "--description",
+                "Original",
+            ]
+        )
+        == 0
+    )
     task = json.loads(capsys.readouterr().out)
     shared = invoke("engine.status", {"root": str(tmp_path)})
     assert shared["project_id"] == project["project_id"]

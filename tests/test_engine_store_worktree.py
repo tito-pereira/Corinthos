@@ -36,7 +36,9 @@ def test_invalid_edited_worktree_preserves_the_group(tmp_path, path):
     assert store.get("group", group["id"])["worktree"] == group["worktree"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows symlink creation requires a separate privilege.")
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows symlink creation requires a separate privilege."
+)
 def test_edited_worktree_rejects_a_symlink(tmp_path):
     store, group = _group(tmp_path)
     link = tmp_path / "linked"

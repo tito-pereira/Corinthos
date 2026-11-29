@@ -15,16 +15,47 @@ from pathlib import Path
 from corinthos.engine.execution_context import ExecutionContext, new_id
 from corinthos.engine.usage import TOKEN_FIELDS, normalize_usage, summarize_usage
 
-_IDENTITIES = ("project_id", "run_id", "group_id", "task_id", "attempt_id", "agent_run_id",
-               "operation_id", "parent_operation_id", "execution_owner", "owner_epoch")
-_KINDS = {"operation.started", "operation.finished", "operation.interrupted", "wait.started",
-          "wait.finished", "usage"}
-_FIELDS = {"operation_kind", "name", "status", "started_ns", "ended_ns", "duration_ns",
-           "clock_domain", "error_category", "request_id", "provider", "model", "source",
-           "scope", "session_id", "input_tokens", "output_tokens", "cached_tokens",
-           "reasoning_tokens"}
-_USAGE_FIELDS = {"request_id", "provider", "model", "source", "scope", "session_id",
-                 *TOKEN_FIELDS}
+_IDENTITIES = (
+    "project_id",
+    "run_id",
+    "group_id",
+    "task_id",
+    "attempt_id",
+    "agent_run_id",
+    "operation_id",
+    "parent_operation_id",
+    "execution_owner",
+    "owner_epoch",
+)
+_KINDS = {
+    "operation.started",
+    "operation.finished",
+    "operation.interrupted",
+    "wait.started",
+    "wait.finished",
+    "usage",
+}
+_FIELDS = {
+    "operation_kind",
+    "name",
+    "status",
+    "started_ns",
+    "ended_ns",
+    "duration_ns",
+    "clock_domain",
+    "error_category",
+    "request_id",
+    "provider",
+    "model",
+    "source",
+    "scope",
+    "session_id",
+    "input_tokens",
+    "output_tokens",
+    "cached_tokens",
+    "reasoning_tokens",
+}
+_USAGE_FIELDS = {"request_id", "provider", "model", "source", "scope", "session_id", *TOKEN_FIELDS}
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS telemetry_events (
  event_id TEXT PRIMARY KEY, collector_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -68,8 +99,9 @@ class Telemetry:
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._closed = False
-        self._thread = threading.Thread(target=self._collect, daemon=True,
-                                        name="corinthos-observations")
+        self._thread = threading.Thread(
+            target=self._collect, daemon=True, name="corinthos-observations"
+        )
         self._thread.start()
         self._ready.wait(0.25)
 
@@ -100,9 +132,9 @@ class Telemetry:
             if kind not in _KINDS or fields.keys() - _FIELDS:
                 raise ValueError("Unsupported telemetry fields.")
             if kind == "usage":
-                normalized = normalize_usage(**{
-                    field: value for field, value in fields.items() if field in _USAGE_FIELDS
-                })
+                normalized = normalize_usage(
+                    **{field: value for field, value in fields.items() if field in _USAGE_FIELDS}
+                )
                 fields.update(normalized)
             elif fields.keys() & _USAGE_FIELDS:
                 raise ValueError("Usage metadata requires a usage observation.")
@@ -112,17 +144,32 @@ class Telemetry:
                 if field in fields and (type(fields[field]) is not int or fields[field] < 0):
                     raise ValueError("Invalid duration.")
             for field in ("operation_kind", "name", "status", "error_category"):
-                if field in fields and fields[field] is not None and not re.fullmatch(
-                    r"[A-Za-z0-9_.-]{1,80}", fields[field]
+                if (
+                    field in fields
+                    and fields[field] is not None
+                    and not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", fields[field])
                 ):
                     raise ValueError("Invalid observation classification.")
             if "status" in fields and fields["status"] not in {
-                "running", "completed", "failed", "cancelled", "interrupted", "unknown",
-                "blocked", "waiting", "skipped",
+                "running",
+                "completed",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "unknown",
+                "blocked",
+                "waiting",
+                "skipped",
             }:
                 raise ValueError("Unsupported observation status.")
             if "error_category" in fields and fields["error_category"] not in {
-                "storage", "unavailable", "invalid", "timeout", "cancelled", "provider", "unknown",
+                "storage",
+                "unavailable",
+                "invalid",
+                "timeout",
+                "cancelled",
+                "provider",
+                "unknown",
             }:
                 raise ValueError("Unsupported error classification.")
             identities = {field: getattr(context, field) for field in _IDENTITIES}
@@ -131,10 +178,19 @@ class Telemetry:
                 raise ValueError("Invalid source clock domain.")
             payload = json.dumps(fields, sort_keys=True, separators=(",", ":"))
             semantic = {key: value for key, value in fields.items() if key != "clock_domain"}
-            identity = json.dumps([kind, identities, semantic], sort_keys=True,
-                                  separators=(",", ":"))
-            item = (event_id, self.collector_id, kind, *identities.values(), time.time(),
-                    time.monotonic_ns(), payload, identity)
+            identity = json.dumps(
+                [kind, identities, semantic], sort_keys=True, separators=(",", ":")
+            )
+            item = (
+                event_id,
+                self.collector_id,
+                kind,
+                *identities.values(),
+                time.time(),
+                time.monotonic_ns(),
+                payload,
+                identity,
+            )
             if self._closed:
                 self._count("dropped")
                 return False
@@ -153,28 +209,60 @@ class Telemetry:
         fields = dict(operation_kind=kind, started_ns=started)
         if name is not None:
             fields["name"] = name
-        self.event(child, "operation.started", event_id=f"operation:{child.operation_id}:start",
-                   **fields)
+        self.event(
+            child, "operation.started", event_id=f"operation:{child.operation_id}:start", **fields
+        )
         status = "completed"
         try:
             yield child
         except BaseException as error:
-            status = "cancelled" if (isinstance(error, KeyboardInterrupt)
-                                      or "cancel" in type(error).__name__.lower()) else "failed"
+            status = (
+                "cancelled"
+                if (
+                    isinstance(error, KeyboardInterrupt) or "cancel" in type(error).__name__.lower()
+                )
+                else "failed"
+            )
             raise
         finally:
             ended = time.monotonic_ns()
-            self.event(child, "operation.finished", event_id=f"operation:{child.operation_id}:end",
-                       status=status, ended_ns=ended, duration_ns=max(0, ended - started))
+            self.event(
+                child,
+                "operation.finished",
+                event_id=f"operation:{child.operation_id}:end",
+                status=status,
+                ended_ns=ended,
+                duration_ns=max(0, ended - started),
+            )
 
-    def usage(self, context, *, request_id, provider, model=None, input_tokens=None,
-              output_tokens=None, source="reported", scope="call", session_id=None,
-              cached_tokens=None, reasoning_tokens=None):
+    def usage(
+        self,
+        context,
+        *,
+        request_id,
+        provider,
+        model=None,
+        input_tokens=None,
+        output_tokens=None,
+        source="reported",
+        scope="call",
+        session_id=None,
+        cached_tokens=None,
+        reasoning_tokens=None,
+    ):
         try:
-            fields = normalize_usage(request_id=request_id, provider=provider, model=model,
-                                     input_tokens=input_tokens, output_tokens=output_tokens,
-                                     source=source, scope=scope, session_id=session_id,
-                                     cached_tokens=cached_tokens, reasoning_tokens=reasoning_tokens)
+            fields = normalize_usage(
+                request_id=request_id,
+                provider=provider,
+                model=model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                source=source,
+                scope=scope,
+                session_id=session_id,
+                cached_tokens=cached_tokens,
+                reasoning_tokens=reasoning_tokens,
+            )
         except (ValueError, TypeError):
             self._count("rejected")
             return False
@@ -229,7 +317,9 @@ class Telemetry:
                         connection = self._connect()
                     connection.execute(
                         "INSERT OR IGNORE INTO telemetry_events VALUES ("
-                        + ",".join(["?"] * 17) + ")", item,
+                        + ",".join(["?"] * 17)
+                        + ")",
+                        item,
                     )
                     previous = connection.execute(
                         "SELECT identity FROM telemetry_events WHERE event_id = ?", (item[0],)
@@ -246,8 +336,14 @@ class Telemetry:
                 connection.execute(
                     "UPDATE telemetry_collectors SET closed_at=?, dropped=?, storage_errors=?, "
                     "rejected=?, conflicts=? WHERE collector_id=?",
-                    (time.time(), values["dropped"], values["storage_errors"], values["rejected"],
-                     values["conflicts"], self.collector_id),
+                    (
+                        time.time(),
+                        values["dropped"],
+                        values["storage_errors"],
+                        values["rejected"],
+                        values["conflicts"],
+                        self.collector_id,
+                    ),
                 )
         except (sqlite3.Error, OSError):
             self._count("storage_errors")
@@ -261,9 +357,11 @@ class Telemetry:
             projects = connection.execute(
                 "SELECT DISTINCT project_id FROM telemetry_events WHERE run_id=?", (run_id,)
             ).fetchall()
-            if project_id is not None and projects and project_id not in {
-                row[0] for row in projects
-            }:
+            if (
+                project_id is not None
+                and projects
+                and project_id not in {row[0] for row in projects}
+            ):
                 raise ValueError("The run belongs to another project.")
             if project_id is None and len(projects) > 1:
                 raise ValueError("Supply the project binding for this run.")
@@ -272,8 +370,10 @@ class Telemetry:
             if project_id is not None:
                 query += " AND project_id=?"
                 params.append(project_id)
-            rows = [dict(row) for row in connection.execute(query + " ORDER BY wall_time, rowid",
-                                                            params)]
+            rows = [
+                dict(row)
+                for row in connection.execute(query + " ORDER BY wall_time, rowid", params)
+            ]
             sessions = {row["collector_id"] for row in rows}
             pending = 0
             historical = dict(dropped=0, storage_errors=0, rejected=0, conflicts=0)
@@ -295,8 +395,10 @@ class Telemetry:
         for field, value in historical.items():
             health[field] += value
         health["unclosed_collectors"] = pending
-        health["complete"] = not pending and not health["pending"] and not any(
-            health[field] for field in self._counters
+        health["complete"] = (
+            not pending
+            and not health["pending"]
+            and not any(health[field] for field in self._counters)
         )
         health["healthy"] = health["complete"]
         operations, usages = self._operations(rows)
@@ -309,26 +411,40 @@ class Telemetry:
             children = by_parent.get(operation["operation_id"], [])
             own = operation["duration_seconds"]
             if own is not None and children:
-                if any(row["started_ns"] is None or row["ended_ns"] is None
-                       or row["clock_domain"] != operation["clock_domain"]
-                       for row in children):
+                if any(
+                    row["started_ns"] is None
+                    or row["ended_ns"] is None
+                    or row["clock_domain"] != operation["clock_domain"]
+                    for row in children
+                ):
                     own = None
                 else:
                     intervals = [
-                        (max(operation["started_ns"], row["started_ns"]),
-                         min(operation["ended_ns"], row["ended_ns"])) for row in children
+                        (
+                            max(operation["started_ns"], row["started_ns"]),
+                            min(operation["ended_ns"], row["ended_ns"]),
+                        )
+                        for row in children
                     ]
-                    own = max(0, own - _union_length(
-                        (left, right) for left, right in intervals if right >= left
-                    ) / 1_000_000_000)
+                    own = max(
+                        0,
+                        own
+                        - _union_length((left, right) for left, right in intervals if right >= left)
+                        / 1_000_000_000,
+                    )
             operation["own_seconds"] = own
         roots = [row for row in operations if row["parent_operation_id"] not in by_id]
         complete_roots = [row for row in roots if row["duration_seconds"] is not None]
         elapsed = None
-        if (complete_roots and len(complete_roots) == len(roots)
-                and len({row["clock_domain"] for row in complete_roots}) == 1):
-            elapsed = (max(row["ended_ns"] for row in complete_roots)
-                       - min(row["started_ns"] for row in complete_roots)) / 1_000_000_000
+        if (
+            complete_roots
+            and len(complete_roots) == len(roots)
+            and len({row["clock_domain"] for row in complete_roots}) == 1
+        ):
+            elapsed = (
+                max(row["ended_ns"] for row in complete_roots)
+                - min(row["started_ns"] for row in complete_roots)
+            ) / 1_000_000_000
         work_rows = [row for row in operations if row["parent_operation_id"] in by_id] or roots
         work = sum(row["own_seconds"] for row in work_rows if row["own_seconds"] is not None)
         agents = []
@@ -338,28 +454,48 @@ class Telemetry:
             agent_usage = [row for row in usages if row.get("agent_run_id") == agent_id]
             descendant_ids = {row["operation_id"] for row in selected}
             while True:
-                expanded = descendant_ids | {row["operation_id"] for row in operations
-                                              if row["parent_operation_id"] in descendant_ids}
+                expanded = descendant_ids | {
+                    row["operation_id"]
+                    for row in operations
+                    if row["parent_operation_id"] in descendant_ids
+                }
                 if expanded == descendant_ids:
                     break
                 descendant_ids = expanded
-            inclusive = [row for row in usages if row["agent_run_id"] == agent_id
-                         or row["operation_id"] in descendant_ids]
+            inclusive = [
+                row
+                for row in usages
+                if row["agent_run_id"] == agent_id or row["operation_id"] in descendant_ids
+            ]
             own_usage = summarize_usage(agent_usage)
-            agents.append({"agent_run_id": agent_id,
-                           "work_seconds": sum(row["own_seconds"] or 0 for row in selected),
-                           "usage": own_usage, "own_usage": own_usage,
-                           "inclusive_usage": summarize_usage(inclusive)})
+            agents.append(
+                {
+                    "agent_run_id": agent_id,
+                    "work_seconds": sum(row["own_seconds"] or 0 for row in selected),
+                    "usage": own_usage,
+                    "own_usage": own_usage,
+                    "inclusive_usage": summarize_usage(inclusive),
+                }
+            )
         percentages = None
-        if (isinstance(budget, (int, float)) and not isinstance(budget, bool)
-                and math.isfinite(budget) and budget > 0):
+        if (
+            isinstance(budget, (int, float))
+            and not isinstance(budget, bool)
+            and math.isfinite(budget)
+            and budget > 0
+        ):
             percentages = {"tokens": budget}
             for source in ("reported", "estimated"):
                 total = usage[source]["total_tokens"]
                 percentages[f"{source}_percent"] = None if total is None else total / budget * 100
-        complete = bool(rows) and health["complete"] and all(
-            row["status"] not in {"running", "interrupted"}
-            and row["duration_seconds"] is not None for row in operations
+        complete = (
+            bool(rows)
+            and health["complete"]
+            and all(
+                row["status"] not in {"running", "interrupted"}
+                and row["duration_seconds"] is not None
+                for row in operations
+            )
         )
         by_kind = {}
         for operation in operations:
@@ -368,14 +504,26 @@ class Telemetry:
                 category["unknown"] += 1
             else:
                 category["seconds"] += operation["own_seconds"]
-        return {"run_id": run_id, "project_id": project_id or (rows[0]["project_id"] if rows else None),
-                "elapsed_seconds": elapsed, "work_seconds": work, "operations": sorted(
-                    operations, key=lambda row: row["duration_seconds"] or 0, reverse=True),
-                "agents": agents, "usage": usage, "budget": percentages, "health": health,
-                "by_kind": by_kind,
-                "coverage": {"complete": complete, "usage_complete": usage["complete"],
-                             "historical_tail": "unknown" if pending else "observed"},
-                "observation_cutoff": time.time()}
+        return {
+            "run_id": run_id,
+            "project_id": project_id or (rows[0]["project_id"] if rows else None),
+            "elapsed_seconds": elapsed,
+            "work_seconds": work,
+            "operations": sorted(
+                operations, key=lambda row: row["duration_seconds"] or 0, reverse=True
+            ),
+            "agents": agents,
+            "usage": usage,
+            "budget": percentages,
+            "health": health,
+            "by_kind": by_kind,
+            "coverage": {
+                "complete": complete,
+                "usage_complete": usage["complete"],
+                "historical_tail": "unknown" if pending else "observed",
+            },
+            "observation_cutoff": time.time(),
+        }
 
     def _operations(self, rows):
         operations = {}
@@ -383,12 +531,17 @@ class Telemetry:
         for row in rows:
             payload = json.loads(row["payload"])
             if row["kind"] == "usage":
-                usages.append({**payload, "agent_run_id": row["agent_run_id"],
-                               "operation_id": row["operation_id"]})
+                usages.append(
+                    {
+                        **payload,
+                        "agent_run_id": row["agent_run_id"],
+                        "operation_id": row["operation_id"],
+                    }
+                )
                 continue
-            operation = operations.setdefault(row["operation_id"], {
-                field: row[field] for field in _IDENTITIES
-            })
+            operation = operations.setdefault(
+                row["operation_id"], {field: row[field] for field in _IDENTITIES}
+            )
             operation.setdefault("status", "running")
             operation.setdefault("started_at", None)
             operation.setdefault("started_ns", None)
@@ -412,11 +565,14 @@ class Telemetry:
                 operation["end_clock_domain"] = payload["clock_domain"]
             elif row["kind"] == "operation.interrupted":
                 operation["status"] = "interrupted"
-            if (operation["started_ns"] is not None and operation["ended_ns"] is not None
-                    and operation["clock_domain"] == operation["end_clock_domain"]):
-                operation["duration_seconds"] = max(
-                    0, operation["ended_ns"] - operation["started_ns"]
-                ) / 1_000_000_000
+            if (
+                operation["started_ns"] is not None
+                and operation["ended_ns"] is not None
+                and operation["clock_domain"] == operation["end_clock_domain"]
+            ):
+                operation["duration_seconds"] = (
+                    max(0, operation["ended_ns"] - operation["started_ns"]) / 1_000_000_000
+                )
         return list(operations.values()), usages
 
     def recover(self, execution_owner, owner_epoch, confirmed_dead=False):
@@ -426,20 +582,28 @@ class Telemetry:
         try:
             with sqlite3.connect(self.database, timeout=0.05) as connection:
                 connection.row_factory = sqlite3.Row
-                rows = [dict(row) for row in connection.execute(
-                    "SELECT * FROM telemetry_events WHERE execution_owner=? AND owner_epoch=? "
-                    "ORDER BY wall_time, rowid", (execution_owner, owner_epoch)
-                )]
+                rows = [
+                    dict(row)
+                    for row in connection.execute(
+                        "SELECT * FROM telemetry_events WHERE execution_owner=? AND owner_epoch=? "
+                        "ORDER BY wall_time, rowid",
+                        (execution_owner, owner_epoch),
+                    )
+                ]
             operations, _ = self._operations(rows)
             count = 0
             for operation in operations:
                 if operation["status"] == "running":
-                    ctx = ExecutionContext(worktree="", **{
-                        field: operation[field] for field in _IDENTITIES
-                    })
-                    count += self.event(ctx, "operation.interrupted",
-                                        event_id=f"operation:{ctx.operation_id}:interrupted",
-                                        status="interrupted", clock_domain=operation["clock_domain"])
+                    ctx = ExecutionContext(
+                        worktree="", **{field: operation[field] for field in _IDENTITIES}
+                    )
+                    count += self.event(
+                        ctx,
+                        "operation.interrupted",
+                        event_id=f"operation:{ctx.operation_id}:interrupted",
+                        status="interrupted",
+                        clock_domain=operation["clock_domain"],
+                    )
             self.flush()
             return count
         except (sqlite3.Error, OSError):

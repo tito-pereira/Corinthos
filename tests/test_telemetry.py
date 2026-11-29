@@ -21,13 +21,21 @@ def span(telemetry, ctx, start, end, kind="group"):
 def test_usage_deduplicates_delivery_but_counts_real_retries(tmp_path):
     ctx = context(tmp_path)
     with Telemetry(tmp_path / "app.sqlite") as telemetry:
-        args = dict(request_id="request", provider="fixture", model="model",
-                    input_tokens=10, output_tokens=5, cached_tokens=4, reasoning_tokens=2)
+        args = dict(
+            request_id="request",
+            provider="fixture",
+            model="model",
+            input_tokens=10,
+            output_tokens=5,
+            cached_tokens=4,
+            reasoning_tokens=2,
+        )
         telemetry.usage(ctx, **args)
         telemetry.usage(ctx, **args)
         telemetry.usage(ctx, **{**args, "request_id": "retry"})
-        telemetry.usage(ctx, request_id="opaque", provider="fixture", model="model",
-                        source="unknown")
+        telemetry.usage(
+            ctx, request_id="opaque", provider="fixture", model="model", source="unknown"
+        )
         report = telemetry.report("run", project_id="project")
     assert report["usage"]["reported"]["input_tokens"] == 20
     assert report["usage"]["reported"]["output_tokens"] == 10
@@ -39,14 +47,41 @@ def test_usage_deduplicates_delivery_but_counts_real_retries(tmp_path):
 def test_cumulative_summaries_and_estimates_stay_separate(tmp_path):
     ctx = context(tmp_path)
     with Telemetry(tmp_path / "app.sqlite") as telemetry:
-        telemetry.usage(ctx, request_id="call", provider="fixture", model="model",
-                        input_tokens=0, output_tokens=0)
-        telemetry.usage(ctx, request_id="estimate", provider="fixture", model="model",
-                        input_tokens=1000, output_tokens=200, source="estimated")
-        telemetry.usage(ctx, request_id="session-1", provider="fixture", model="model",
-                        input_tokens=5000, output_tokens=1000, scope="session")
-        telemetry.usage(ctx, request_id="run-summary", provider="fixture", model="model",
-                        input_tokens=6000, output_tokens=2000, scope="run")
+        telemetry.usage(
+            ctx,
+            request_id="call",
+            provider="fixture",
+            model="model",
+            input_tokens=0,
+            output_tokens=0,
+        )
+        telemetry.usage(
+            ctx,
+            request_id="estimate",
+            provider="fixture",
+            model="model",
+            input_tokens=1000,
+            output_tokens=200,
+            source="estimated",
+        )
+        telemetry.usage(
+            ctx,
+            request_id="session-1",
+            provider="fixture",
+            model="model",
+            input_tokens=5000,
+            output_tokens=1000,
+            scope="session",
+        )
+        telemetry.usage(
+            ctx,
+            request_id="run-summary",
+            provider="fixture",
+            model="model",
+            input_tokens=6000,
+            output_tokens=2000,
+            scope="run",
+        )
         report = telemetry.report("run", budget=100)
     assert report["usage"]["reported"]["total_tokens"] == 0
     assert report["usage"]["estimated"]["total_tokens"] == 1200
@@ -72,8 +107,9 @@ def test_overlapping_children_use_union_for_own_time(tmp_path):
 
 def test_unknown_usage_is_nullable_and_budget_requires_denominator(tmp_path):
     with Telemetry(tmp_path / "app.sqlite") as telemetry:
-        telemetry.usage(context(tmp_path), request_id="unknown", provider="opaque", model=None,
-                        source="unknown")
+        telemetry.usage(
+            context(tmp_path), request_id="unknown", provider="opaque", model=None, source="unknown"
+        )
         report = telemetry.report("run")
         assert report["usage"]["reported"]["total_tokens"] is None
         assert report["budget"] is None
@@ -182,9 +218,19 @@ def test_malformed_known_metadata_field_cannot_capture_a_payload(tmp_path):
     database = tmp_path / "app.sqlite"
     secret = "secret-inside-structured-provider-payload"
     with Telemetry(database) as telemetry:
-        assert telemetry.event(context(tmp_path), "operation.started", model={"raw": secret}) is False
-        assert telemetry.event(context(tmp_path), "usage", request_id="bad", provider="fixture",
-                               input_tokens=secret) is False
+        assert (
+            telemetry.event(context(tmp_path), "operation.started", model={"raw": secret}) is False
+        )
+        assert (
+            telemetry.event(
+                context(tmp_path),
+                "usage",
+                request_id="bad",
+                provider="fixture",
+                input_tokens=secret,
+            )
+            is False
+        )
     assert secret.encode() not in database.read_bytes()
 
 
@@ -227,13 +273,18 @@ def test_unclosed_historical_tail_stays_unknown(tmp_path):
 def test_missing_start_or_incomparable_clocks_do_not_invent_durations(tmp_path):
     with Telemetry(tmp_path / "app.sqlite") as telemetry:
         orphan = context(tmp_path)
-        telemetry.event(orphan, "operation.finished", ended_ns=2_000_000_000,
-                        status="completed")
+        telemetry.event(orphan, "operation.finished", ended_ns=2_000_000_000, status="completed")
         different_clocks = context(tmp_path)
-        telemetry.event(different_clocks, "operation.started", started_ns=100,
-                        clock_domain="remote-start")
-        telemetry.event(different_clocks, "operation.finished", ended_ns=3_000_000_000,
-                        status="completed", clock_domain="different-end")
+        telemetry.event(
+            different_clocks, "operation.started", started_ns=100, clock_domain="remote-start"
+        )
+        telemetry.event(
+            different_clocks,
+            "operation.finished",
+            ended_ns=3_000_000_000,
+            status="completed",
+            clock_domain="different-end",
+        )
         report = telemetry.report("run")
     assert all(row["duration_seconds"] is None for row in report["operations"])
     assert report["elapsed_seconds"] is None

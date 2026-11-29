@@ -191,7 +191,7 @@ assert Path(corinthos.__file__).resolve().is_relative_to(app)
 assert WORKSPACE_FORMAT == 1
 blueprint = files('corinthos.resources').joinpath('blueprint')
 skills = blueprint.joinpath('.agents', 'skills')
-assert len([entry for entry in skills.iterdir() if entry.joinpath('SKILL.md').is_file()]) == 17
+assert len([entry for entry in skills.iterdir() if entry.joinpath('SKILL.md').is_file()]) == 19
 assert {'project.init', 'skill.run', 'run.cancel', 'continuity.save', 'update.finish'} <= service.OPERATIONS.keys()
 key = Ed25519PublicKey.from_public_bytes(bytes.fromhex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'))
 signature = bytes.fromhex('e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b')

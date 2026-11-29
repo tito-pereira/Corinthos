@@ -42,7 +42,9 @@ class GuidanceLoader:
                 bodies.append(data.decode("utf-8"))
                 assets.append({"path": str(path), "sha256": digest})
         except (OSError, ValueError, KeyError, TypeError) as error:
-            raise ToolingError("Pinned Ponytail instructions are unavailable or invalid.") from error
+            raise ToolingError(
+                "Pinned Ponytail instructions are unavailable or invalid."
+            ) from error
         instructions = (
             f"Apply the bundled Ponytail instructions in {mode} mode for {role}.\n\n"
             + "\n\n".join(bodies)

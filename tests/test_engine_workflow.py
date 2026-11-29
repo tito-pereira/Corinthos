@@ -46,14 +46,19 @@ def test_real_langgraph_loop_uses_guidance_graphify_and_reports_usage(tmp_path):
     assert "Attempt 2" in store.export_task(task["id"])["review-report.md"].read_text()
     with store.connect() as db:
         contexts = [json.loads(row[0]) for row in db.execute("SELECT payload FROM engine_requests")]
-        metered = [json.loads(row[0])["request_id"] for row in db.execute(
-            "SELECT payload FROM telemetry_events WHERE kind='usage'"
-        )]
+        metered = [
+            json.loads(row[0])["request_id"]
+            for row in db.execute("SELECT payload FROM telemetry_events WHERE kind='usage'")
+        ]
     assert len(contexts) == 7
     assert all(context["action_receipts"]["ponytail.load"]["load_id"] for context in contexts)
-    assert set(metered) == {"provider-sha256:" + hashlib.sha256(
-        (context["stage"] + "-" + str(context["attempt"]["number"])).encode()).hexdigest()
-        for context in contexts}
+    assert set(metered) == {
+        "provider-sha256:"
+        + hashlib.sha256(
+            (context["stage"] + "-" + str(context["attempt"]["number"])).encode()
+        ).hexdigest()
+        for context in contexts
+    }
 
 
 def _project(tmp_path):
@@ -77,8 +82,9 @@ def test_missing_guidance_delivery_stops_actual_workflow_before_provider(tmp_pat
             return value
 
         monkeypatch.setattr(engine, "context", missing)
-        monkeypatch.setattr("corinthos.engine.provider.CommandProvider.run",
-                            lambda *a, **k: calls.append(1))
+        monkeypatch.setattr(
+            "corinthos.engine.provider.CommandProvider.run", lambda *a, **k: calls.append(1)
+        )
         with pytest.raises(ToolingError, match="Ponytail"):
             engine.run_groups([group["id"]], [sys.executable])
     assert calls == []
@@ -119,7 +125,8 @@ def test_live_execution_is_not_interrupted_by_admission_or_recovery(tmp_path):
         "import json,sys,time\nfrom pathlib import Path\nr=json.load(sys.stdin)\n"
         "if r['stage']=='implement-feature':\n"
         "    Path('started.txt').write_text('started')\n    time.sleep(30)\n"
-        "print(json.dumps({'status':'success','report':'ready'}))\n", encoding="utf-8"
+        "print(json.dumps({'status':'success','report':'ready'}))\n",
+        encoding="utf-8",
     )
     with CoreEngine(tmp_path) as engine, ThreadPoolExecutor(max_workers=1) as worker:
         future = worker.submit(engine.run_groups, [group["id"]], [sys.executable, str(provider)])

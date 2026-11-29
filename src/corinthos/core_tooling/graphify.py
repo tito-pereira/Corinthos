@@ -20,16 +20,39 @@ from corinthos.process_control import start_process
 
 GRAPHIFY_VERSION = "0.9.102"
 _IGNORED = {
-    ".git", ".venv", "venv", "node_modules", "target", "dist", "build",
-    "__pycache__", ".pytest_cache", ".ruff_cache", ".cache", ".corinthos",
-    "context_agents", "task_agents", "graphify-out",
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".cache",
+    ".corinthos",
+    "context_agents",
+    "task_agents",
+    "graphify-out",
 }
 _ENVIRONMENT = {
-    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE",
-    "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
+    "PATH",
+    "PATHEXT",
+    "SYSTEMROOT",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "PROGRAMDATA",
 }
 _SOURCE_EXCLUDES = [name + "/" for name in sorted(_IGNORED)] + [
-    ".test-tmp*/", ".test-temp*/",
+    ".test-tmp*/",
+    ".test-temp*/",
 ]
 
 
@@ -72,8 +95,9 @@ def _revision(root):
 
 
 class GraphService:
-    def __init__(self, project_id, worktree, cache_root, observer=None, *, timeout=120,
-                 cancel_event=None):
+    def __init__(
+        self, project_id, worktree, cache_root, observer=None, *, timeout=120, cancel_event=None
+    ):
         if not isinstance(project_id, str) or not project_id or len(project_id) > 256:
             raise ToolingError("Supply a bounded project identity.")
         self.project_id = project_id
@@ -97,9 +121,17 @@ class GraphService:
     def _fingerprint(self):
         digest = hashlib.sha256()
         revision = _revision(self.worktree)
-        digest.update(json.dumps({"revision": revision, "producer": GRAPHIFY_VERSION,
-                                  "code_only": True, "excludes": _SOURCE_EXCLUDES},
-                                 sort_keys=True).encode())
+        digest.update(
+            json.dumps(
+                {
+                    "revision": revision,
+                    "producer": GRAPHIFY_VERSION,
+                    "code_only": True,
+                    "excludes": _SOURCE_EXCLUDES,
+                },
+                sort_keys=True,
+            ).encode()
+        )
         for current, directories, names in os.walk(self.worktree):
             directories[:] = sorted(name for name in directories if not _ignored(name))
             for name in sorted(names):
@@ -119,10 +151,12 @@ class GraphService:
                 raise ToolingError("Graphify output exceeds the graph artifact limit.")
             value = json.loads(path.read_text(encoding="utf-8"))
             metadata = value.get("graph", {})
-            if (not isinstance(value.get("nodes"), list)
-                    or not isinstance(value.get("links", value.get("edges")), list)
-                    or metadata.get("schema_version") != 1
-                    or metadata.get("graphify_version") != GRAPHIFY_VERSION):
+            if (
+                not isinstance(value.get("nodes"), list)
+                or not isinstance(value.get("links", value.get("edges")), list)
+                or metadata.get("schema_version") != 1
+                or metadata.get("graphify_version") != GRAPHIFY_VERSION
+            ):
                 raise ToolingError("Graphify output has an unsupported graph schema or version.")
             return value
         except (OSError, ValueError, AttributeError, TypeError) as error:
@@ -137,10 +171,15 @@ class GraphService:
         except PackageNotFoundError as error:
             raise ToolingError("The pinned Graphify runtime is unavailable.") from error
         command = [sys.executable, "-I", "-m", "graphify", *map(str, arguments)]
-        environment = {name: value for name, value in os.environ.items()
-                       if name.upper() in _ENVIRONMENT}
-        environment.update(GRAPHIFY_OUT=str(output), GRAPHIFY_BACKEND="none",
-                           GRAPHIFY_QUERY_LOG_DISABLE="1", PYTHONDONTWRITEBYTECODE="1")
+        environment = {
+            name: value for name, value in os.environ.items() if name.upper() in _ENVIRONMENT
+        }
+        environment.update(
+            GRAPHIFY_OUT=str(output),
+            GRAPHIFY_BACKEND="none",
+            GRAPHIFY_QUERY_LOG_DISABLE="1",
+            PYTHONDONTWRITEBYTECODE="1",
+        )
         run = self.directory / "commands" / uuid4().hex
         run.mkdir(parents=True)
         stdout_path, stderr_path = run / "stdout.txt", run / "stderr.txt"
@@ -148,8 +187,14 @@ class GraphService:
         managed = None
         try:
             with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
-                managed = start_process(command, cwd=self.worktree, env=environment,
-                                        stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
+                managed = start_process(
+                    command,
+                    cwd=self.worktree,
+                    env=environment,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout,
+                    stderr=stderr,
+                )
                 while managed.process.poll() is None:
                     if self.cancel_event is not None and self.cancel_event.is_set():
                         raise ToolingError("Graphify command was cancelled.")
@@ -165,18 +210,29 @@ class GraphService:
             if managed is not None and not managed.finish():
                 raise ToolingError("Graphify process cleanup could not be confirmed.")
         text = stdout_path.read_text(encoding="utf-8", errors="replace")
-        no_matches = (code == 4 and arguments and arguments[0] == "query"
-                      and text.strip() == "No matching nodes found.")
+        no_matches = (
+            code == 4
+            and arguments
+            and arguments[0] == "query"
+            and text.strip() == "No matching nodes found."
+        )
         if code and not no_matches:
             detail = stderr_path.read_text(encoding="utf-8", errors="replace")[:1000]
             raise ToolingError(f"Graphify command failed with exit {code}: {detail}")
         return text, {
-            "kind": "command-executed", "tool": "graphify", "version": GRAPHIFY_VERSION,
-            "command_id": run.name, "argv": command, "cwd": str(self.worktree),
-            "exit_code": code, "status": "no-matches" if no_matches else "succeeded",
+            "kind": "command-executed",
+            "tool": "graphify",
+            "version": GRAPHIFY_VERSION,
+            "command_id": run.name,
+            "argv": command,
+            "cwd": str(self.worktree),
+            "exit_code": code,
+            "status": "no-matches" if no_matches else "succeeded",
             "duration_seconds": monotonic() - started,
-            "stdout_path": str(stdout_path), "stderr_path": str(stderr_path),
-            "project_id": self.project_id, "worktree": str(self.worktree),
+            "stdout_path": str(stdout_path),
+            "stderr_path": str(stderr_path),
+            "project_id": self.project_id,
+            "worktree": str(self.worktree),
         }
 
     def ensure(self):
@@ -193,10 +249,14 @@ class GraphService:
             generation = uuid4().hex
             stage = self.directory / (".staging-" + generation)
             previous = Path(current["graph_path"]) if current else None
-            if (previous is not None and previous.is_relative_to(self.directory)
-                    and current.get("graphify_version") == GRAPHIFY_VERSION
-                    and current.get("schema_version") == 1
-                    and previous.is_file() and _digest(previous) == current.get("graph_sha256")):
+            if (
+                previous is not None
+                and previous.is_relative_to(self.directory)
+                and current.get("graphify_version") == GRAPHIFY_VERSION
+                and current.get("schema_version") == 1
+                and previous.is_file()
+                and _digest(previous) == current.get("graph_sha256")
+            ):
                 for artifact in previous.parent.rglob("*"):
                     plain_path(artifact, file=artifact.is_file())
                 shutil.copytree(previous.parent, stage)
@@ -215,12 +275,18 @@ class GraphService:
             destination = self.directory / "generations" / generation
             destination.parent.mkdir(exist_ok=True)
             snapshot = {
-                "project_id": self.project_id, "worktree": str(self.worktree),
-                "source_revision": revision, "fingerprint": before, "generation": generation,
-                "graph_path": str(destination / "graph.json"), "graph_sha256": _digest(graph),
-                "graphify_version": GRAPHIFY_VERSION, "schema_version": 1,
+                "project_id": self.project_id,
+                "worktree": str(self.worktree),
+                "source_revision": revision,
+                "fingerprint": before,
+                "generation": generation,
+                "graph_path": str(destination / "graph.json"),
+                "graph_sha256": _digest(graph),
+                "graphify_version": GRAPHIFY_VERSION,
+                "schema_version": 1,
                 "created_at": datetime.now(timezone.utc).isoformat(),
-                "build_receipt": receipt, "index_status": "built",
+                "build_receipt": receipt,
+                "index_status": "built",
             }
             atomic_json(stage / "generation.json", snapshot)
             stage.rename(destination)
@@ -237,10 +303,17 @@ class GraphService:
                 raise ToolingError("Graph data changed during a retrieval command.")
             if self._fingerprint()[0] != snapshot["fingerprint"]:
                 raise ToolingError("Source changed during graph retrieval; context is stale.")
-        receipt.update(generation=snapshot["generation"], fingerprint=snapshot["fingerprint"],
-                       graph_sha256=before)
-        return {"text": text[:max_chars], "truncated": len(text) > max_chars,
-                "receipt": receipt, "snapshot": snapshot}
+        receipt.update(
+            generation=snapshot["generation"],
+            fingerprint=snapshot["fingerprint"],
+            graph_sha256=before,
+        )
+        return {
+            "text": text[:max_chars],
+            "truncated": len(text) > max_chars,
+            "receipt": receipt,
+            "snapshot": snapshot,
+        }
 
     @staticmethod
     def _text(value):
@@ -253,8 +326,10 @@ class GraphService:
             raise ToolingError("Graph query budget must be a positive bounded integer.")
         if type(depth) is not int or not 1 <= depth <= 6:
             raise ToolingError("Graph query depth must be between 1 and 6.")
-        return self._read(["query", self._text(question), "--budget", str(budget),
-                           "--depth", str(depth)], max_chars=min(64000, budget * 16))
+        return self._read(
+            ["query", self._text(question), "--budget", str(budget), "--depth", str(depth)],
+            max_chars=min(64000, budget * 16),
+        )
 
     def path(self, source, target, *, directed=None):
         arguments = ["path", self._text(source), self._text(target)]

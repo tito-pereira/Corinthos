@@ -83,10 +83,11 @@ def test_parallel_worktrees_have_independent_graph_outputs(tmp_path):
         left, right = list(workers.map(lambda service: service.query("sample"), services))
     assert left["receipt"]["worktree"] == str(worktrees[0].resolve())
     assert right["receipt"]["worktree"] == str(worktrees[1].resolve())
-    assert Path(left["snapshot"]["graph_path"]).parents[2] != Path(
-        right["snapshot"]["graph_path"]
-    ).parents[2]
+    assert (
+        Path(left["snapshot"]["graph_path"]).parents[2]
+        != Path(right["snapshot"]["graph_path"]).parents[2]
+    )
     for index, result in enumerate((left, right)):
-        nodes = json.loads(Path(result["snapshot"]["graph_path"]).read_text())['nodes']
+        nodes = json.loads(Path(result["snapshot"]["graph_path"]).read_text())["nodes"]
         assert any(f"symbol_{index}" in node.get("label", "") for node in nodes)
-        assert not any(f"symbol_{1-index}" in node.get("label", "") for node in nodes)
+        assert not any(f"symbol_{1 - index}" in node.get("label", "") for node in nodes)

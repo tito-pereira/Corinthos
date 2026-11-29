@@ -66,7 +66,14 @@ def test_selected_skills_explicitly_require_actual_core_actions():
             assert f"`{action}`" in content
         assert f"--stage {stage}" in content
         assert "task-improvement.md" not in content
-    for stage in ("get-ideas", "get-groups", "add-group", "rmv-group", "add-decision", "rmv-decision"):
+    for stage in (
+        "get-ideas",
+        "get-groups",
+        "add-group",
+        "rmv-group",
+        "add-decision",
+        "rmv-decision",
+    ):
         assert manifest["stages"][stage]["required_actions"] == []
         assert manifest["stages"][stage]["deterministic"] is True
 

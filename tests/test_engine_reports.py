@@ -14,8 +14,12 @@ def test_large_report_keeps_totals_and_bounds_desktop_details(tmp_path):
     store.new_run(context)
     with Telemetry(store.database, queue_size=4096) as collector:
         for index in range(150):
-            with collector.operation(replace(context, agent_run_id=new_id()), "provider") as operation:
-                collector.usage(operation, request_id=str(index), provider="fixture", source="unknown")
+            with collector.operation(
+                replace(context, agent_run_id=new_id()), "provider"
+            ) as operation:
+                collector.usage(
+                    operation, request_id=str(index), provider="fixture", source="unknown"
+                )
         collector.flush()
     value = api.report(tmp_path, context.run_id)
     assert value["usage"]["unknown_calls"] == 150

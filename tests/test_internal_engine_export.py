@@ -10,8 +10,15 @@ import pytest
 
 EXPORTER = Path(__file__).parents[1] / "tools/export_internal_engine.py"
 SKILLS = (
-    "create-steps-list", "create-feature", "guide-feature", "implement-feature",
-    "review-feature", "code-updater", "docs-updater", "codemaster", "validate-feature",
+    "create-steps-list",
+    "create-feature",
+    "guide-feature",
+    "implement-feature",
+    "review-feature",
+    "code-updater",
+    "docs-updater",
+    "codemaster",
+    "validate-feature",
 )
 
 
@@ -19,22 +26,43 @@ def source_fixture(tmp_path):
     source = tmp_path / "source"
     package = source / "src/corinthos"
     paths = [
-        "__init__.py", "_paths.py", "errors.py", "filesystem.py", "process_control.py",
-        "providers.py", "user_state.py", "resources/__init__.py",
-        "engine/__init__.py", "engine/__main__.py", "engine/cli.py", "engine/workflow.py",
-        "engine/store.py", "engine/api.py", "engine/provider.py", "engine/execution_context.py",
-        "engine/telemetry.py", "engine/usage.py", "core_tooling/__init__.py",
-        "core_tooling/guidance.py", "core_tooling/graphify.py",
+        "__init__.py",
+        "_paths.py",
+        "errors.py",
+        "filesystem.py",
+        "process_control.py",
+        "providers.py",
+        "user_state.py",
+        "resources/__init__.py",
+        "engine/__init__.py",
+        "engine/__main__.py",
+        "engine/cli.py",
+        "engine/workflow.py",
+        "engine/store.py",
+        "engine/api.py",
+        "engine/provider.py",
+        "engine/execution_context.py",
+        "engine/telemetry.py",
+        "engine/usage.py",
+        "core_tooling/__init__.py",
+        "core_tooling/guidance.py",
+        "core_tooling/graphify.py",
     ]
     for relative in paths:
         path = package / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("__version__ = '0.1.0'\n" if relative == "__init__.py" else "# maintained\n")
+        path.write_text(
+            "__version__ = '0.1.0'\n" if relative == "__init__.py" else "# maintained\n"
+        )
     resources = package / "resources"
     assets = []
     for relative in (
-        "ponytail/SKILL.md", "ponytail/review/SKILL.md", "licenses/ponytail/LICENSE",
-        "licenses/graphify/LICENSE", "licenses/graphify/LICENSE-MIT", "licenses/graphify/NOTICE",
+        "ponytail/SKILL.md",
+        "ponytail/review/SKILL.md",
+        "licenses/ponytail/LICENSE",
+        "licenses/graphify/LICENSE",
+        "licenses/graphify/LICENSE-MIT",
+        "licenses/graphify/NOTICE",
     ):
         data = ("upstream bytes: " + relative + "\r\n").encode()
         path = resources / "core_tooling" / relative
@@ -42,8 +70,10 @@ def source_fixture(tmp_path):
         path.write_bytes(data)
         assets.append({"path": relative, "sha256": hashlib.sha256(data).hexdigest()})
     manifest = {
-        "schema_version": 1, "ponytail": {"version": "5.3.3"},
-        "graphify": {"version": "0.9.102"}, "assets": assets,
+        "schema_version": 1,
+        "ponytail": {"version": "5.3.3"},
+        "graphify": {"version": "0.9.102"},
+        "assets": assets,
     }
     (resources / "core_tooling/manifest.json").write_text(json.dumps(manifest))
     (resources / "workflows").mkdir()
@@ -57,9 +87,14 @@ def source_fixture(tmp_path):
     (source / "docs/third-party.md").write_text("# Required notices\nSee [license](../LICENSE).\n")
     (source / "LICENSE").write_text("MPL-2.0\n")
     for relative in (
-        ".git/config", ".venv/credential", "apps/desktop/private", "context/PROJECT.md",
-        "context_agents/corinthos/engine/application.sqlite3", "providers.json",
-        "src/corinthos/gui.py", "src/corinthos/engine/__pycache__/private.py",
+        ".git/config",
+        ".venv/credential",
+        "apps/desktop/private",
+        "context/PROJECT.md",
+        "context_agents/corinthos/engine/application.sqlite3",
+        "providers.json",
+        "src/corinthos/gui.py",
+        "src/corinthos/engine/__pycache__/private.py",
         "src/corinthos/resources/core_tooling/secrets.json",
     ):
         path = source / relative

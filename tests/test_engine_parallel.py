@@ -45,14 +45,21 @@ def test_parallel_groups_keep_process_graph_checkpoint_and_usage_bindings(tmp_pa
     for name in ("alpha", "beta"):
         worktree = tmp_path / name
         worktree.mkdir()
-        (worktree / "only_here.py").write_text(f"def {name}():\n    return '{name}'\n", encoding="utf-8")
+        (worktree / "only_here.py").write_text(
+            f"def {name}():\n    return '{name}'\n", encoding="utf-8"
+        )
         group = store.add("group", idea_id=idea["id"], title=name, worktree=str(worktree))
         groups.append(group)
-        tasks.append(store.add("task", group_id=group["id"], title=name, description=f"Preserve {name}"))
+        tasks.append(
+            store.add("task", group_id=group["id"], title=name, description=f"Preserve {name}")
+        )
 
     with CoreEngine(project) as engine:
-        result = engine.run_groups([group["id"] for group in groups],
-                                   [sys.executable, str(provider), str(rendezvous)], timeout=45)
+        result = engine.run_groups(
+            [group["id"] for group in groups],
+            [sys.executable, str(provider), str(rendezvous)],
+            timeout=45,
+        )
         report = engine.performance(result["run_id"])
     assert result["status"] == "success"
     assert len(result["groups"]) == 2
@@ -63,9 +70,12 @@ def test_parallel_groups_keep_process_graph_checkpoint_and_usage_bindings(tmp_pa
 
     with store.connect() as db:
         requests = [json.loads(row[0]) for row in db.execute("SELECT payload FROM engine_requests")]
-        usage = [(row[0], json.loads(row[1])) for row in db.execute(
-            "SELECT group_id,payload FROM telemetry_events WHERE kind='usage'"
-        )]
+        usage = [
+            (row[0], json.loads(row[1]))
+            for row in db.execute(
+                "SELECT group_id,payload FROM telemetry_events WHERE kind='usage'"
+            )
+        ]
     assert len(requests) == 8
     graph_directories = set()
     for group, task in zip(groups, tasks, strict=True):
@@ -75,11 +85,14 @@ def test_parallel_groups_keep_process_graph_checkpoint_and_usage_bindings(tmp_pa
         assert all(request["execution"]["group_id"] == group["id"] for request in selected)
         assert all(Path(request["worktree"]) == Path(group["worktree"]) for request in selected)
         assert (Path(group["worktree"]) / "completed.txt").read_text() == group["title"]
-        graph_directories.update(Path(request["graph"]["snapshot"]["graph_path"]).parents[2]
-                                 for request in selected)
+        graph_directories.update(
+            Path(request["graph"]["snapshot"]["graph_path"]).parents[2] for request in selected
+        )
         observations = [value for group_id, value in usage if group_id == group["id"]]
         assert len(observations) == 4
-        assert {value["input_tokens"] for value in observations} == ({11} if group["title"] == "alpha" else {23})
+        assert {value["input_tokens"] for value in observations} == (
+            {11} if group["title"] == "alpha" else {23}
+        )
     assert len(graph_directories) == 2
     with sqlite3.connect(store.base / "checkpoints.sqlite3") as db:
         threads = {row[0] for row in db.execute("SELECT DISTINCT thread_id FROM checkpoints")}

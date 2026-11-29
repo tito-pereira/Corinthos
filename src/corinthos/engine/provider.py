@@ -46,8 +46,13 @@ class CommandProvider:
             source.write(payload)
             source.seek(0)
             managed = start_process(
-                self.command, cwd=worktree, stdin=source, stdout=output, stderr=errors,
-                shell=False, owner_fd=owner_fd,
+                self.command,
+                cwd=worktree,
+                stdin=source,
+                stdout=output,
+                stderr=errors,
+                shell=False,
+                owner_fd=owner_fd,
             )
             deadline = time.monotonic() + self.timeout
             try:

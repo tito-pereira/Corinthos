@@ -18,7 +18,18 @@ from corinthos.errors import CorinthosError
 def parser():
     result = argparse.ArgumentParser(prog="corinthos engine")
     commands = result.add_subparsers(dest="action", required=True)
-    for action in ("init", "status", "attempt", "context", "result", "export", "run", "cancel", "recover", "report"):
+    for action in (
+        "init",
+        "status",
+        "attempt",
+        "context",
+        "result",
+        "export",
+        "run",
+        "cancel",
+        "recover",
+        "report",
+    ):
         command = commands.add_parser(action)
         command.add_argument("--root", required=True)
         if action in {"attempt", "export"}:
@@ -42,7 +53,9 @@ def parser():
             command.add_argument("--run-id", required=True)
         if action == "report":
             command.add_argument("--budget", type=int)
-            command.add_argument("--full", action="store_true", help="Include all local operation details.")
+            command.add_argument(
+                "--full", action="store_true", help="Include all local operation details."
+            )
     for kind in ("idea", "group", "task", "decision"):
         entity = commands.add_parser(kind)
         sub = entity.add_subparsers(dest="record_action", required=True)
@@ -64,9 +77,12 @@ def parser():
                     command.add_argument("--acceptance", default="" if action == "add" else None)
             if action == "list" and kind == "task":
                 command.add_argument("--group")
-        aliases = {"idea": {"get-ideas": "list"},
-                   "group": {"get-groups": "list", "add-group": "add", "rmv-group": "remove"},
-                   "task": {}, "decision": {"add-decision": "add", "rmv-decision": "remove"}}
+        aliases = {
+            "idea": {"get-ideas": "list"},
+            "group": {"get-groups": "list", "add-group": "add", "rmv-group": "remove"},
+            "task": {},
+            "decision": {"add-decision": "add", "rmv-decision": "remove"},
+        }
         for alias, action in aliases[kind].items():
             command = commands.add_parser(alias, parents=[sub.choices[action]], add_help=False)
             command.set_defaults(kind=kind, record_action=action)
@@ -91,9 +107,12 @@ def execute(args):
             return {"items": store.list(args.kind, **filters)}
         if args.record_action == "remove":
             return store.remove(args.kind, args.id)
-        fields = {key: value for key, value in vars(args).items() if key in {
-            "title", "description", "acceptance", "worktree", "idea", "group"
-        } and value is not None}
+        fields = {
+            key: value
+            for key, value in vars(args).items()
+            if key in {"title", "description", "acceptance", "worktree", "idea", "group"}
+            and value is not None
+        }
         for old, new in (("idea", "idea_id"), ("group", "group_id")):
             if old in fields:
                 fields[new] = fields.pop(old)
@@ -106,7 +125,9 @@ def execute(args):
         return {name: str(path) for name, path in store.export_task(args.task).items()}
     with CoreEngine(args.root) as engine:
         if args.action == "context":
-            return engine.context(args.stage, group_id=args.group, task_id=args.task, attempt_id=args.attempt)
+            return engine.context(
+                args.stage, group_id=args.group, task_id=args.task, attempt_id=args.attempt
+            )
         if args.action == "result":
             source = Path(args.file)
             if source.stat().st_size > 2_000_000:
@@ -117,7 +138,9 @@ def execute(args):
         if args.action == "recover":
             return engine.recover(args.run_id)
         if args.action == "run":
-            return engine.run_groups(args.group, json.loads(args.command_json), args.max_attempts, args.timeout)
+            return engine.run_groups(
+                args.group, json.loads(args.command_json), args.max_attempts, args.timeout
+            )
     raise ValueError("Unsupported engine operation.")
 
 
@@ -127,8 +150,15 @@ def main(argv=None):
         value = execute(args)
         print(json.dumps(value, ensure_ascii=True, indent=2))
         return 2 if args.action == "run" and value.get("status") != "success" else 0
-    except (CorinthosError, ValueError, OSError, RuntimeError, sqlite3.Error,
-            subprocess.SubprocessError, CancelledError) as error:
+    except (
+        CorinthosError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        sqlite3.Error,
+        subprocess.SubprocessError,
+        CancelledError,
+    ) as error:
         print(str(error) or type(error).__name__, file=sys.stderr)
         return 1
 

@@ -22,12 +22,22 @@ from corinthos.engine.telemetry import Telemetry
 from corinthos.filesystem import file_lock, plain_path
 
 _MODEL_STAGES = {
-    "create-steps-list", "create-feature", "implement-feature", "review-feature",
-    "guide-feature", "code-updater", "docs-updater", "codemaster",
+    "create-steps-list",
+    "create-feature",
+    "implement-feature",
+    "review-feature",
+    "guide-feature",
+    "code-updater",
+    "docs-updater",
+    "codemaster",
 }
 _REQUIRED = {"ponytail.load", "graph.ensure", "graph.query"}
-_REPORT_KINDS = {"create-feature": "specification", "implement-feature": "implementation",
-                 "review-feature": "review", "guide-feature": "guide"}
+_REPORT_KINDS = {
+    "create-feature": "specification",
+    "implement-feature": "implementation",
+    "review-feature": "review",
+    "guide-feature": "guide",
+}
 
 
 class GroupState(TypedDict, total=False):
@@ -68,8 +78,12 @@ class CoreEngine:
         return self.telemetry.report(run_id, project_id=self.store.project_id, budget=budget)
 
     def _graph(self, worktree, run_id=None):
-        return GraphService(self.store.project_id, worktree, self.store.base / "graphs",
-                            cancel_event=_Cancellation(self, run_id) if run_id else None)
+        return GraphService(
+            self.store.project_id,
+            worktree,
+            self.store.base / "graphs",
+            cancel_event=_Cancellation(self, run_id) if run_id else None,
+        )
 
     def _profile(self, stage):
         if stage not in self.stages:
@@ -88,11 +102,13 @@ class CoreEngine:
             plain_path(local, file=True)
             text = local.read_text(encoding="utf-8")
         else:
-            text = self.resources.joinpath(
-                "blueprint/.agents/skills", stage, "SKILL.md"
-            ).read_text(encoding="utf-8")
+            text = self.resources.joinpath("blueprint/.agents/skills", stage, "SKILL.md").read_text(
+                encoding="utf-8"
+            )
         if len(text) > 100_000 or any(action not in text for action in required):
-            raise ToolingError("Selected skill lacks compatible Required Actions; existing text was preserved.")
+            raise ToolingError(
+                "Selected skill lacks compatible Required Actions; existing text was preserved."
+            )
         return text
 
     def context(self, stage, *, group_id=None, task_id=None, attempt_id=None, context=None):
@@ -101,8 +117,13 @@ class CoreEngine:
                 manual = ExecutionContext(self.store.project_id, new_id(), str(self.store.root))
                 self.store.new_run(manual)
                 try:
-                    result = self.context(stage, group_id=group_id, task_id=task_id,
-                                          attempt_id=attempt_id, context=manual)
+                    result = self.context(
+                        stage,
+                        group_id=group_id,
+                        task_id=task_id,
+                        attempt_id=attempt_id,
+                        context=manual,
+                    )
                 except BaseException:
                     self.store.finish_run(manual.run_id, "failed")
                     raise
@@ -131,11 +152,18 @@ class CoreEngine:
         elif attempt_id:
             raise ValueError("An attempt requires its task binding.")
         default_source = self.store.root / "repo"
-        worktree = Path(group["worktree"]) if group else (
-            default_source if default_source.is_dir() else self.store.root
+        worktree = (
+            Path(group["worktree"])
+            if group
+            else (default_source if default_source.is_dir() else self.store.root)
         )
-        context = replace(context, group_id=group_id, task_id=task_id,
-                          attempt_id=attempt["id"] if attempt else None, worktree=str(worktree))
+        context = replace(
+            context,
+            group_id=group_id,
+            task_id=task_id,
+            attempt_id=attempt["id"] if attempt else None,
+            worktree=str(worktree),
+        )
         if context.project_id != self.store.project_id:
             raise ValueError("Execution context belongs to another project.")
         actions, instructions, graph = {}, "", None
@@ -152,8 +180,10 @@ class CoreEngine:
                     snapshot = service.ensure()
                 actions["graph.ensure"] = snapshot
             if "graph.query" in required:
-                question = task["title"] + " " + task["description"] if task else (
-                    (group or {}).get("title", "project architecture dependencies")
+                question = (
+                    task["title"] + " " + task["description"]
+                    if task
+                    else ((group or {}).get("title", "project architecture dependencies"))
                 )
                 with self.telemetry.operation(operation, "graph.query"):
                     graph = service.query(question[:8000])
@@ -167,10 +197,16 @@ class CoreEngine:
                 "or acceptance criteria. Python owns routing, persistence and integration."
             )
         identifier = new_id()
-        binding = {"request_id": identifier, "project_id": self.store.project_id,
-                   "run_id": context.run_id, "stage": stage, "group_id": group_id,
-                   "task_id": task_id, "attempt_id": attempt["id"] if attempt else None,
-                   "worktree": str(worktree)}
+        binding = {
+            "request_id": identifier,
+            "project_id": self.store.project_id,
+            "run_id": context.run_id,
+            "stage": stage,
+            "group_id": group_id,
+            "task_id": task_id,
+            "attempt_id": attempt["id"] if attempt else None,
+            "worktree": str(worktree),
+        }
         for receipt in actions.values():
             receipt["binding"] = binding
         project_documents = {}
@@ -179,7 +215,9 @@ class CoreEngine:
             if path.is_file():
                 plain_path(path, file=True)
                 if path.stat().st_size > 65_536:
-                    raise ValueError("Compact oversized project context before dispatching this worker.")
+                    raise ValueError(
+                        "Compact oversized project context before dispatching this worker."
+                    )
                 project_documents[name] = path.read_text(encoding="utf-8")
         history = []
         history_characters = 0
@@ -192,12 +230,20 @@ class CoreEngine:
                 history.append(item)
                 history_characters += item_characters
         payload = {
-            "request_id": identifier, "stage": stage, "instructions": instructions,
-            "project_id": self.store.project_id, "worktree": str(worktree),
-            "task": task, "group": group, "attempt": attempt,
+            "request_id": identifier,
+            "stage": stage,
+            "instructions": instructions,
+            "project_id": self.store.project_id,
+            "worktree": str(worktree),
+            "task": task,
+            "group": group,
+            "attempt": attempt,
             "previous_reports": self.store.reports(attempt["id"]) if attempt else [],
-            "graph": graph, "action_receipts": actions, "execution": context.metadata(),
-            "project_documents": project_documents, "task_history": history,
+            "graph": graph,
+            "action_receipts": actions,
+            "execution": context.metadata(),
+            "project_documents": project_documents,
+            "task_history": history,
             "history_truncated": bool(task and len(history) < len(self.store.attempts(task_id))),
         }
         if stage == "create-steps-list":
@@ -205,22 +251,43 @@ class CoreEngine:
             existing = self.store.list("task", group_id=group_id)
             payload["idea"] = {key: value[:8000] for key, value in idea.items()}
             payload["existing_tasks"] = [
-                {key: value[:4000] if isinstance(value, str) else value for key, value in item.items()}
+                {
+                    key: value[:4000] if isinstance(value, str) else value
+                    for key, value in item.items()
+                }
                 for item in existing[:25]
             ]
             payload["existing_tasks_total"] = len(existing)
-            payload["planning_context_truncated"] = len(existing) > 25 or any(
-                len(value) > 4000 for item in existing[:25] for value in item.values() if isinstance(value, str)
-            ) or any(len(value) > 8000 for value in idea.values())
+            payload["planning_context_truncated"] = (
+                len(existing) > 25
+                or any(
+                    len(value) > 4000
+                    for item in existing[:25]
+                    for value in item.values()
+                    if isinstance(value, str)
+                )
+                or any(len(value) > 8000 for value in idea.values())
+            )
             payload["response_schema"] = {
+                "serialized_limit": "The entire UTF-8 JSON response, including JSON encoding, tasks, report and every other field, must be at most 2,000,000 bytes.",
                 "tasks": "On success: up to 100 ordered objects with nonempty title, description and acceptance strings (each at most 16000 characters). Appended transactionally to this group; omitted means no additions.",
                 "findings": "Optional JSON evidence retained in the response; does not change routing or records.",
             }
         with self.store.connect() as db:
-            db.execute("INSERT INTO engine_requests VALUES(?,?,?,?,?,?,?,?,?)", (
-                identifier, stage, task_id, attempt["id"] if attempt else None,
-                context.run_id, json.dumps(payload), "prepared", None, now(),
-            ))
+            db.execute(
+                "INSERT INTO engine_requests VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    identifier,
+                    stage,
+                    task_id,
+                    attempt["id"] if attempt else None,
+                    context.run_id,
+                    json.dumps(payload),
+                    "prepared",
+                    None,
+                    now(),
+                ),
+            )
         return payload
 
     def _request(self, request_id):
@@ -239,25 +306,34 @@ class CoreEngine:
         task = payload.get("task")
         group = payload.get("group")
         attempt = payload.get("attempt")
-        if task and (execution["task_id"] != task["id"]
-                     or task["group_id"] != (group or {}).get("id")
-                     or (attempt or {}).get("task_id") != task["id"]):
+        if task and (
+            execution["task_id"] != task["id"]
+            or task["group_id"] != (group or {}).get("id")
+            or (attempt or {}).get("task_id") != task["id"]
+        ):
             raise ToolingError("Task, group and attempt execution bindings disagree.")
-        binding = {"request_id": payload["request_id"], "project_id": self.store.project_id,
-                   "run_id": execution["run_id"], "stage": payload["stage"],
-                   "group_id": group["id"] if group else None,
-                   "task_id": task["id"] if task else None,
-                   "attempt_id": attempt["id"] if attempt else None,
-                   "worktree": payload["worktree"]}
+        binding = {
+            "request_id": payload["request_id"],
+            "project_id": self.store.project_id,
+            "run_id": execution["run_id"],
+            "stage": payload["stage"],
+            "group_id": group["id"] if group else None,
+            "task_id": task["id"] if task else None,
+            "attempt_id": attempt["id"] if attempt else None,
+            "worktree": payload["worktree"],
+        }
         if any(receipt.get("binding") != binding for receipt in receipts.values()):
             raise ToolingError("Required action evidence belongs to another request or attempt.")
         if "ponytail.load" in required:
             receipt = receipts["ponytail.load"]
             expected = self.guidance.load(payload["stage"], receipt.get("mode", "full"))
-            if (receipt.get("kind") != "instructions-loaded" or not receipt.get("load_id")
-                    or receipt.get("assets") != expected["receipt"]["assets"]
-                    or receipt.get("instructions_sha256") != expected["receipt"]["instructions_sha256"]
-                    or not payload["instructions"].startswith(expected["instructions"])):
+            if (
+                receipt.get("kind") != "instructions-loaded"
+                or not receipt.get("load_id")
+                or receipt.get("assets") != expected["receipt"]["assets"]
+                or receipt.get("instructions_sha256") != expected["receipt"]["instructions_sha256"]
+                or not payload["instructions"].startswith(expected["instructions"])
+            ):
                 raise ToolingError("Ponytail instructions were not delivered to this worker.")
         if "graph.query" in required:
             receipt = receipts["graph.query"]
@@ -267,16 +343,25 @@ class CoreEngine:
             if not command_id or Path(command_id).name != command_id:
                 raise ToolingError("Graph command identity is invalid.")
             output = service.directory / "commands" / command_id / "stdout.txt"
-            completed = (receipt.get("exit_code") == 0 and receipt.get("status") == "succeeded") or (
-                receipt.get("exit_code") == 4 and receipt.get("status") == "no-matches"
-                and output.is_file() and output.read_text(encoding="utf-8").strip() == "No matching nodes found."
+            completed = (
+                receipt.get("exit_code") == 0 and receipt.get("status") == "succeeded"
+            ) or (
+                receipt.get("exit_code") == 4
+                and receipt.get("status") == "no-matches"
+                and output.is_file()
+                and output.read_text(encoding="utf-8").strip() == "No matching nodes found."
             )
-            if (receipt.get("kind") != "command-executed" or not completed
-                    or not command_id or Path(command_id).name != command_id
-                    or not output.is_file() or receipt.get("stdout_path") != str(output)
-                    or receipt.get("argv", [])[4:5] != ["query"]
-                    or receipt.get("generation") != snapshot["generation"]
-                    or receipt.get("fingerprint") != snapshot["fingerprint"]):
+            if (
+                receipt.get("kind") != "command-executed"
+                or not completed
+                or not command_id
+                or Path(command_id).name != command_id
+                or not output.is_file()
+                or receipt.get("stdout_path") != str(output)
+                or receipt.get("argv", [])[4:5] != ["query"]
+                or receipt.get("generation") != snapshot["generation"]
+                or receipt.get("fingerprint") != snapshot["fingerprint"]
+            ):
                 raise ToolingError("Graph evidence is stale or was not executed for this worktree.")
 
     def result(self, request_id, response):
@@ -291,94 +376,179 @@ class CoreEngine:
         proposals = []
         if row["stage"] == "create-steps-list" and "tasks" in response:
             proposals = response["tasks"]
-            if response["status"] != "success" or not isinstance(proposals, list) or len(proposals) > 100:
-                raise ValueError("Task proposals require a successful result and a list of at most 100 tasks.")
+            if (
+                response["status"] != "success"
+                or not isinstance(proposals, list)
+                or len(proposals) > 100
+            ):
+                raise ValueError(
+                    "Task proposals require a successful result and a list of at most 100 tasks."
+                )
             for proposal in proposals:
-                if (not isinstance(proposal, dict) or set(proposal) != {"title", "description", "acceptance"}
-                        or any(not isinstance(value, str) or not value.strip() or len(value) > 16000
-                               for value in proposal.values())):
-                    raise ValueError("Each task needs nonempty bounded title, description and acceptance text.")
-        if row["stage"] == "guide-feature" and response["status"] == "changes-needed" and not (
-            response.get("instructions", "").strip()
+                if (
+                    not isinstance(proposal, dict)
+                    or set(proposal) != {"title", "description", "acceptance"}
+                    or any(
+                        not isinstance(value, str) or not value.strip() or len(value) > 16000
+                        for value in proposal.values()
+                    )
+                ):
+                    raise ValueError(
+                        "Each task needs nonempty bounded title, description and acceptance text."
+                    )
+        if (
+            row["stage"] == "guide-feature"
+            and response["status"] == "changes-needed"
+            and not (response.get("instructions", "").strip())
         ):
             raise ValueError("Changes-needed requires concrete next-attempt instructions.")
-        with (file_lock(self.store.base / "run.lock", blocking=False)
-              if proposals and row["status"] == "prepared" else nullcontext()), self.store.connect() as db:
+        with (
+            (
+                file_lock(self.store.base / "run.lock", blocking=False)
+                if proposals and row["status"] == "prepared"
+                else nullcontext()
+            ),
+            self.store.connect() as db,
+        ):
             db.execute("BEGIN IMMEDIATE")
-            current = db.execute("SELECT status,response FROM engine_requests WHERE id=?", (request_id,)).fetchone()
+            current = db.execute(
+                "SELECT status,response FROM engine_requests WHERE id=?", (request_id,)
+            ).fetchone()
             if current["status"] == "consumed":
                 if json.loads(current["response"]) != response:
                     raise ValueError("A different result was already retained for this request.")
                 return response
             if proposals:
                 group_id = json.loads(row["payload"])["group"]["id"]
-                position = db.execute("SELECT COALESCE(MAX(position),0) FROM engine_tasks WHERE group_id=?",
-                                      (group_id,)).fetchone()[0]
+                position = db.execute(
+                    "SELECT COALESCE(MAX(position),0) FROM engine_tasks WHERE group_id=?",
+                    (group_id,),
+                ).fetchone()[0]
                 for offset, proposal in enumerate(proposals, 1):
-                    db.execute("INSERT INTO engine_tasks(id,group_id,title,description,acceptance,position) VALUES(?,?,?,?,?,?)",
-                               (new_id(), group_id, proposal["title"], proposal["description"],
-                                proposal["acceptance"], position + offset))
+                    db.execute(
+                        "INSERT INTO engine_tasks(id,group_id,title,description,acceptance,position) VALUES(?,?,?,?,?,?)",
+                        (
+                            new_id(),
+                            group_id,
+                            proposal["title"],
+                            proposal["description"],
+                            proposal["acceptance"],
+                            position + offset,
+                        ),
+                    )
             if row["stage"] == "guide-feature" and response["status"] == "success":
-                review = db.execute("SELECT outcome FROM engine_reports WHERE attempt_id=? AND kind='review' ORDER BY rowid DESC LIMIT 1", (row["attempt_id"],)).fetchone()
+                review = db.execute(
+                    "SELECT outcome FROM engine_reports WHERE attempt_id=? AND kind='review' ORDER BY rowid DESC LIMIT 1",
+                    (row["attempt_id"],),
+                ).fetchone()
                 if not review or review["outcome"] != "success":
                     raise ValueError("Guide success requires an independently successful review.")
             if row["attempt_id"] and row["stage"] in _REPORT_KINDS:
-                db.execute("INSERT INTO engine_reports VALUES(?,?,?,?,?,?)", (
-                    new_id(), row["attempt_id"], _REPORT_KINDS[row["stage"]],
-                    response["report"], response["status"], now(),
-                ))
+                db.execute(
+                    "INSERT INTO engine_reports VALUES(?,?,?,?,?,?)",
+                    (
+                        new_id(),
+                        row["attempt_id"],
+                        _REPORT_KINDS[row["stage"]],
+                        response["report"],
+                        response["status"],
+                        now(),
+                    ),
+                )
             if row["stage"] == "create-feature" and response["status"] == "success":
-                db.execute("UPDATE engine_attempts SET instructions=? WHERE id=?",
-                           (response.get("instructions") or response["report"], row["attempt_id"]))
+                db.execute(
+                    "UPDATE engine_attempts SET instructions=? WHERE id=?",
+                    (response.get("instructions") or response["report"], row["attempt_id"]),
+                )
             if current["status"] == "prepared" and row["stage"] == "guide-feature":
-                db.execute("UPDATE engine_attempts SET status=? WHERE id=?", (response["status"], row["attempt_id"]))
+                db.execute(
+                    "UPDATE engine_attempts SET status=? WHERE id=?",
+                    (response["status"], row["attempt_id"]),
+                )
                 if response["status"] == "success":
-                    db.execute("UPDATE engine_tasks SET status='accepted' WHERE id=?", (row["task_id"],))
+                    db.execute(
+                        "UPDATE engine_tasks SET status='accepted' WHERE id=?", (row["task_id"],)
+                    )
                 elif response["status"] == "changes-needed":
-                    number = db.execute("SELECT MAX(number)+1 FROM engine_attempts WHERE task_id=?", (row["task_id"],)).fetchone()[0]
-                    db.execute("INSERT INTO engine_attempts(id,task_id,number,instructions) VALUES(?,?,?,?)",
-                               (new_id(), row["task_id"], number, response["instructions"]))
-            db.execute("UPDATE engine_requests SET status='consumed', response=? WHERE id=?",
-                       (json.dumps(response), request_id))
+                    number = db.execute(
+                        "SELECT MAX(number)+1 FROM engine_attempts WHERE task_id=?",
+                        (row["task_id"],),
+                    ).fetchone()[0]
+                    db.execute(
+                        "INSERT INTO engine_attempts(id,task_id,number,instructions) VALUES(?,?,?,?)",
+                        (new_id(), row["task_id"], number, response["instructions"]),
+                    )
+            db.execute(
+                "UPDATE engine_requests SET status='consumed', response=? WHERE id=?",
+                (json.dumps(response), request_id),
+            )
         if row["status"] == "prepared":
             self.store.finish_run(row["run_id"], response["status"])
         return response
 
     def _phase(self, stage, state, group, context, provider):
         task = self.store.list("task", group_id=group["id"])[state["task_index"]]
-        prepared = self.context(stage, task_id=task["id"], attempt_id=state["attempt_id"], context=context)
+        prepared = self.context(
+            stage, task_id=task["id"], attempt_id=state["attempt_id"], context=context
+        )
         if Path(prepared["worktree"]) != Path(group["worktree"]):
             raise ToolingError("Group worktree changed during execution; prepare a new run.")
         self._validate_request(prepared)
-        worker = replace(context, task_id=task["id"], attempt_id=state["attempt_id"], agent_run_id=new_id())
+        worker = replace(
+            context, task_id=task["id"], attempt_id=state["attempt_id"], agent_run_id=new_id()
+        )
         with self.telemetry.operation(worker, "provider", name=stage) as operation:
             prepared["execution"] = operation.metadata()
             with self.store.connect() as db:
-                db.execute("UPDATE engine_requests SET status='dispatched',payload=? WHERE id=?",
-                           (json.dumps(prepared), prepared["request_id"]))
+                db.execute(
+                    "UPDATE engine_requests SET status='dispatched',payload=? WHERE id=?",
+                    (json.dumps(prepared), prepared["request_id"]),
+                )
             try:
-                response = provider.run(prepared, prepared["worktree"],
-                                        cancelled=lambda: self._cancelled(context.run_id),
-                                        owner_fd=getattr(self, "_owner_fd", None))
+                response = provider.run(
+                    prepared,
+                    prepared["worktree"],
+                    cancelled=lambda: self._cancelled(context.run_id),
+                    owner_fd=getattr(self, "_owner_fd", None),
+                )
             except BaseException:
-                self.telemetry.usage(operation, request_id=prepared["request_id"],
-                                     provider=provider.name, source="unknown", scope="run")
+                self.telemetry.usage(
+                    operation,
+                    request_id=prepared["request_id"],
+                    provider=provider.name,
+                    source="unknown",
+                    scope="run",
+                )
                 with self.store.connect() as db:
-                    db.execute("UPDATE engine_requests SET status='failed' WHERE id=?", (prepared["request_id"],))
+                    db.execute(
+                        "UPDATE engine_requests SET status='failed' WHERE id=?",
+                        (prepared["request_id"],),
+                    )
                 raise
             usage = response.get("usage") or {}
-            allowed = {key: usage[key] for key in (
-                "input_tokens", "output_tokens", "source", "scope",
-                "cached_tokens", "reasoning_tokens",
-            ) if key in usage}
+            allowed = {
+                key: usage[key]
+                for key in (
+                    "input_tokens",
+                    "output_tokens",
+                    "source",
+                    "scope",
+                    "cached_tokens",
+                    "reasoning_tokens",
+                )
+                if key in usage
+            }
             allowed.setdefault("source", "reported" if usage else "unknown")
             allowed.setdefault("scope", "run")
             external_id = usage.get("request_id")
-            usage_id = ("provider-sha256:" + hashlib.sha256(external_id.encode()).hexdigest()
-                        if allowed["scope"] == "call" and isinstance(external_id, str)
-                        and 0 < len(external_id) <= 256 else prepared["request_id"])
-            self.telemetry.usage(operation, request_id=usage_id,
-                                 provider=provider.name, **allowed)
+            usage_id = (
+                "provider-sha256:" + hashlib.sha256(external_id.encode()).hexdigest()
+                if allowed["scope"] == "call"
+                and isinstance(external_id, str)
+                and 0 < len(external_id) <= 256
+                else prepared["request_id"]
+            )
+            self.telemetry.usage(operation, request_id=usage_id, provider=provider.name, **allowed)
             self.result(prepared["request_id"], response)
         return response
 
@@ -387,7 +557,10 @@ class CoreEngine:
 
     def cancel(self, run_id):
         with self.store.connect() as db:
-            changed = db.execute("UPDATE engine_runs SET status='cancel-requested' WHERE id=? AND status='running'", (run_id,))
+            changed = db.execute(
+                "UPDATE engine_runs SET status='cancel-requested' WHERE id=? AND status='running'",
+                (run_id,),
+            )
             if changed.rowcount != 1:
                 raise ValueError("Only an active engine run can be cancelled.")
         return {"run_id": run_id, "status": "cancel-requested"}
@@ -396,12 +569,16 @@ class CoreEngine:
         with file_lock(self.store.base / "run.lock", blocking=False):
             previous = self.store.run(run_id)
             identity = json.loads(previous["context"])
-            observations = self.telemetry.recover(identity["execution_owner"],
-                                                   identity["owner_epoch"], confirmed_dead=True)
+            observations = self.telemetry.recover(
+                identity["execution_owner"], identity["owner_epoch"], confirmed_dead=True
+            )
             if previous["status"] in {"running", "cancel-requested"}:
                 self.store.finish_run(run_id, "interrupted")
-            return {"run_id": run_id, "status": self.store.run(run_id)["status"],
-                    "observations": observations}
+            return {
+                "run_id": run_id,
+                "status": self.store.run(run_id)["status"],
+                "observations": observations,
+            }
 
     def _group_graph(self, group, context, provider, max_attempts, checkpoint):
         tasks = self.store.list("task", group_id=group["id"])
@@ -410,22 +587,30 @@ class CoreEngine:
             if self._cancelled(context.run_id):
                 raise CancelledError()
             index = state["task_index"]
-            while index < len(tasks) and self.store.get("task", tasks[index]["id"])["status"] == "accepted":
+            while (
+                index < len(tasks)
+                and self.store.get("task", tasks[index]["id"])["status"] == "accepted"
+            ):
                 index += 1
             if index == len(tasks):
                 return {"task_index": index, "status": "success"}
             task = tasks[index]
             self.store.update("task", task["id"], status="running")
             previous = self.store.attempts(task["id"])
-            attempt = previous[-1] if previous and previous[-1]["status"] == "pending" else (
-                self.store.attempt(task["id"], state.get("instructions"))
+            attempt = (
+                previous[-1]
+                if previous and previous[-1]["status"] == "pending"
+                else (self.store.attempt(task["id"], state.get("instructions")))
             )
             return {"task_index": index, "attempt_id": attempt["id"], "status": "running"}
 
         def implement(state):
-            specifications = [report for attempt in self.store.attempts(tasks[state["task_index"]]["id"])
-                              for report in self.store.reports(attempt["id"])
-                              if report["kind"] == "specification"]
+            specifications = [
+                report
+                for attempt in self.store.attempts(tasks[state["task_index"]]["id"])
+                for report in self.store.reports(attempt["id"])
+                if report["kind"] == "specification"
+            ]
             if not specifications or specifications[-1]["outcome"] != "success":
                 spec = self._phase("create-feature", state, group, context, provider)
                 if spec["status"] != "success":
@@ -450,7 +635,10 @@ class CoreEngine:
             if decision == "changes-needed" and len(attempts) >= max_attempts:
                 decision = "blocked"
             with self.store.connect() as db:
-                db.execute("UPDATE engine_attempts SET status=? WHERE id=?", (decision, state["attempt_id"]))
+                db.execute(
+                    "UPDATE engine_attempts SET status=? WHERE id=?",
+                    (decision, state["attempt_id"]),
+                )
             if decision == "success":
                 self.store.update("task", task_id, status="accepted")
             elif decision == "blocked":
@@ -461,22 +649,39 @@ class CoreEngine:
             return {"task_index": state["task_index"] + 1, "instructions": ""}
 
         graph = StateGraph(GroupState)
-        for name, node in (("prepare", prepare), ("implement", implement), ("review", review),
-                           ("guide", guide), ("next", next_task)):
+        for name, node in (
+            ("prepare", prepare),
+            ("implement", implement),
+            ("review", review),
+            ("guide", guide),
+            ("next", next_task),
+        ):
             graph.add_node(name, node)
         graph.add_edge(START, "prepare")
-        graph.add_conditional_edges("prepare", lambda s: END if s["status"] == "success" else "implement")
-        graph.add_conditional_edges("implement", lambda s: END if s["status"] == "blocked" else "review")
+        graph.add_conditional_edges(
+            "prepare", lambda s: END if s["status"] == "success" else "implement"
+        )
+        graph.add_conditional_edges(
+            "implement", lambda s: END if s["status"] == "blocked" else "review"
+        )
         graph.add_edge("review", "guide")
-        graph.add_conditional_edges("guide", lambda s: {
-            "success": "next", "changes-needed": "prepare", "blocked": END,
-        }[s["guide_status"]])
+        graph.add_conditional_edges(
+            "guide",
+            lambda s: {
+                "success": "next",
+                "changes-needed": "prepare",
+                "blocked": END,
+            }[s["guide_status"]],
+        )
         graph.add_edge("next", "prepare")
         compiled = graph.compile(checkpointer=checkpoint)
-        result = compiled.invoke({"task_index": 0}, {
-            "configurable": {"thread_id": context.run_id + ":" + group["id"]},
-            "recursion_limit": max(100, len(tasks) * max_attempts * 8),
-        })
+        result = compiled.invoke(
+            {"task_index": 0},
+            {
+                "configurable": {"thread_id": context.run_id + ":" + group["id"]},
+                "recursion_limit": max(100, len(tasks) * max_attempts * 8),
+            },
+        )
         status = "success" if result["status"] == "success" else "blocked"
         self.store.update("group", group["id"], status="ready" if status == "success" else status)
         return {"group_id": group["id"], "status": status}
@@ -495,23 +700,40 @@ class CoreEngine:
                 self._owner_fd = ownership.fileno()
                 groups = [self.store.get("group", identifier) for identifier in group_ids]
                 roots = [Path(group["worktree"]).resolve() for group in groups]
-                if any(left.is_relative_to(right) or right.is_relative_to(left)
-                       for i, left in enumerate(roots) for right in roots[i + 1:]):
+                if any(
+                    left.is_relative_to(right) or right.is_relative_to(left)
+                    for i, left in enumerate(roots)
+                    for right in roots[i + 1 :]
+                ):
                     raise ValueError("Parallel groups need non-overlapping independent worktrees.")
                 with self.telemetry.operation(context, "workflow", name="codemaster") as root:
+
                     def execute(group):
                         with file_lock(self.store.base / (group["id"] + ".lock"), blocking=False):
                             self.store.update("group", group["id"], status="running")
                             with self.telemetry.operation(
                                 replace(root, group_id=group["id"], worktree=group["worktree"]),
-                                "workflow", name="orchestrator",
+                                "workflow",
+                                name="orchestrator",
                             ) as scoped:
-                                with closing(sqlite3.connect(self.store.base / "checkpoints.sqlite3", check_same_thread=False)) as db:
+                                with closing(
+                                    sqlite3.connect(
+                                        self.store.base / "checkpoints.sqlite3",
+                                        check_same_thread=False,
+                                    )
+                                ) as db:
                                     saver = SqliteSaver(db)
-                                    return self._group_graph(group, scoped, provider, max_attempts, saver)
+                                    return self._group_graph(
+                                        group, scoped, provider, max_attempts, saver
+                                    )
+
                     with ThreadPoolExecutor(max_workers=min(4, len(groups))) as workers:
                         results = list(workers.map(execute, groups))
-                    status = "success" if all(row["status"] == "success" for row in results) else "blocked"
+                    status = (
+                        "success"
+                        if all(row["status"] == "success" for row in results)
+                        else "blocked"
+                    )
         except BaseException as error:
             cancelled = isinstance(error, CancelledError) or self._cancelled(context.run_id)
             self.store.finish_run(context.run_id, "cancelled" if cancelled else "failed")

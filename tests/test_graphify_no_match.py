@@ -23,22 +23,34 @@ def test_real_query_no_matches_retains_executed_receipt(tmp_path):
     assert service.ensure()["generation"] == result["snapshot"]["generation"]
 
 
-@pytest.mark.parametrize(("verb", "code", "message"), [
-    ("query", 3, "No matching nodes found."),
-    ("query", 4, "Unexpected query failure"),
-    ("path", 4, "No matching nodes found."),
-])
-def test_only_pinned_query_no_match_outcome_is_normalized(tmp_path, monkeypatch, verb, code, message):
+@pytest.mark.parametrize(
+    ("verb", "code", "message"),
+    [
+        ("query", 3, "No matching nodes found."),
+        ("query", 4, "Unexpected query failure"),
+        ("path", 4, "No matching nodes found."),
+    ],
+)
+def test_only_pinned_query_no_match_outcome_is_normalized(
+    tmp_path, monkeypatch, verb, code, message
+):
     source = tmp_path / "source"
     source.mkdir()
     service = GraphService("project", source, tmp_path / "graphs")
     original_start = graph_module.start_process
 
     def controlled_exit(command, **kwargs):
-        return original_start([
-            sys.executable, "-I", "-c", "import sys;print(sys.argv[1]);sys.exit(int(sys.argv[2]))",
-            message, str(code),
-        ], **kwargs)
+        return original_start(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys;print(sys.argv[1]);sys.exit(int(sys.argv[2]))",
+                message,
+                str(code),
+            ],
+            **kwargs,
+        )
 
     monkeypatch.setattr(graph_module, "start_process", controlled_exit)
     with pytest.raises(ToolingError, match=f"exit {code}"):

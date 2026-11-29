@@ -74,7 +74,7 @@ Use `changes-needed` with nonempty `instructions` for a correction, or `blocked`
 
 For decomposition, use `--stage create-steps-list --group GROUP_ID`. Project/group stages can omit task/attempt IDs. Planning context supplies the selected idea and up to 25 existing ordered tasks, with truncation/count fields; use `task list --group GROUP_ID` when the complete list is needed. Preserve complete histories through codemaster's integration assessment.
 
-Only a successful `create-steps-list` response imports `tasks`. Supply at most 100 objects, each containing exactly `title`, `description` and `acceptance` as nonempty strings of at most 16000 characters. Python appends them in order in the same transaction that consumes the request; replaying the same result creates no duplicates. Omit `tasks` when no additions are intended. For example:
+Only a successful `create-steps-list` response imports `tasks`. Supply at most 100 objects, each containing exactly `title`, `description` and `acceptance` as nonempty strings of at most 16000 characters. The entire UTF-8 JSON response must also fit within 2,000,000 bytes, including JSON encoding, all tasks, the report and every other field; the per-field/count limits do not override this total. Python appends them in order in the same transaction that consumes the request; replaying the same result creates no duplicates. Omit `tasks` when no additions are intended. For example:
 
 ```json
 {"status":"success","report":"One ordered task","tasks":[{"title":"Add export","description":"Export the selected record","acceptance":"The selected record round-trips correctly"}]}
