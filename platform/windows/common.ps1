@@ -87,7 +87,6 @@ function Initialize-CorinthosRuntimeLock($Paths) {
 function Protect-CorinthosEngine([string] $Directory, [string] $Scope) {
     Assert-PlainPath $Directory
     if ($Scope -eq 'Machine') {
-        # Explicit ACLs keep project workers from writing shared application code.
         $acl = [Security.AccessControl.DirectorySecurity]::new()
         $acl.SetAccessRuleProtection($true, $false)
         foreach ($entry in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {

@@ -356,7 +356,8 @@ export function App() {
       setSummary(previous => {
         if (!previous) return page;
         const groups = [...(previous.groups || [])];
-        for (const group of page.groups || []) if (!groups.some(existing => existing.id === group.id)) groups.push(group);
+        const groupIds = new Set(groups.map(group => group.id));
+        for (const group of page.groups || []) if (!groupIds.has(group.id)) {groups.push(group); groupIds.add(group.id);}
         return {...page,items:[...previous.items,...page.items],groups,empty:previous.empty && page.empty};
       });
     } catch (failure) {if (generation === modalGeneration.current) setError(errorText(failure));}

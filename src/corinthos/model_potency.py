@@ -26,7 +26,6 @@ def model_selection(root, stage, profile, provider="command", skill=None):
     if potency not in _TIERS and potency is not None:
         raise ValueError(f"Unsupported model potency for {stage}.")
     model = None
-    # Claude's compatibility file may override the shared provider-independent mapping.
     names = (
         ("CLAUDE.md", "AGENTS.md") if provider.casefold().startswith("claude") else ("AGENTS.md",)
     )

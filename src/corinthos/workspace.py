@@ -56,10 +56,8 @@ def _identity(root: Path) -> dict:
         raise IntegrityError("Workspace is not initialized; run project init for this root first.")
     value = read_json(path)
     try:
-        valid_id = value["project_id"] in {
-            str(uuid.UUID(value["project_id"])),
-            uuid.UUID(value["project_id"]).hex,
-        }
+        parsed_id = uuid.UUID(value["project_id"])
+        valid_id = value["project_id"] in {str(parsed_id), parsed_id.hex}
     except (KeyError, TypeError, ValueError, AttributeError):
         valid_id = False
     if (

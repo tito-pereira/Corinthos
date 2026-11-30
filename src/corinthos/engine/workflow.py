@@ -21,6 +21,7 @@ from corinthos.engine.store import EngineStore, now
 from corinthos.engine.telemetry import Telemetry
 from corinthos.filesystem import file_lock, plain_path
 from corinthos.model_potency import model_selection
+from corinthos.projects import CONTEXT_FILES
 
 _MODEL_STAGES = {
     "create-steps-list",
@@ -264,13 +265,7 @@ class CoreEngine:
         for receipt in actions.values():
             receipt["binding"] = binding
         project_documents = {}
-        for name in (
-            "PROJECT.md",
-            "DECISIONS.md",
-            "ARCHITECTURE.md",
-            "CURRENT_STATE.md",
-            "ANALYSIS.md",
-        ):
+        for name in CONTEXT_FILES:
             path = self.store.root / "context" / name
             if path.is_file():
                 plain_path(path, file=True)

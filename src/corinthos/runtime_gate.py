@@ -35,7 +35,7 @@ def installation_root() -> Path | None:
     if not value or not Path(value).is_absolute() or Path(value).drive.startswith("\\\\"):
         raise RuntimeError("LOCALAPPDATA must identify a local user directory.")
     user = Path(value) / "Programs" / "Corinthos"
-    roots = [user / "engine", user]  # Recognize the old user layout for explicit recovery.
+    roots = [user / "engine", user]
     program_files = os.environ.get("ProgramFiles", "")
     if program_files and Path(program_files).is_absolute():
         roots.insert(1, Path(program_files) / "Corinthos/engine")

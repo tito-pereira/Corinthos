@@ -125,7 +125,6 @@ def analyze_project(project, provider=None, *, cancelled=lambda: False):
                 "business intent comes from the owner's PROJECT.md description.\n\n" + graph["text"]
             )
             engine.result(request["request_id"], {"status": "success", "report": report})
-        # Reject a changed source instead of publishing evidence about a different revision.
         if service.ensure()["fingerprint"] != snapshot["fingerprint"] or _inputs(root) != inputs:
             raise ValueError("Analysis inputs changed; retry the retained import.")
         provenance = "\n".join(f"- {key}: {value}" for key, value in metadata.items())

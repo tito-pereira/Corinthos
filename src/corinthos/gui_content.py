@@ -145,21 +145,12 @@ def supporting_context(root):
 
 def project_context(root):
     root = _root(root)
-    from corinthos.projects import is_managed, read_project
+    from corinthos.projects import CONTEXT_FILES, is_managed, read_project
     from corinthos.skills import list_skills
 
     if is_managed(root):
         project = read_project(root)
-        names = ["AGENTS.md", "CLAUDE.md"] + [
-            "context/" + name
-            for name in (
-                "PROJECT.md",
-                "DECISIONS.md",
-                "ARCHITECTURE.md",
-                "CURRENT_STATE.md",
-                "ANALYSIS.md",
-            )
-        ]
+        names = ["AGENTS.md", "CLAUDE.md"] + ["context/" + name for name in CONTEXT_FILES]
         sections = [
             "For conversation work, use repo/ inside the supplied isolated workspace for all source commands. The canonical repository path below is identity/reference only; do not write or push to it directly. Managed context and instructions are supplied explicitly; preserve repository instructions.",
             "Canonical repository identity: " + (project.get("repository") or "[not registered]"),
