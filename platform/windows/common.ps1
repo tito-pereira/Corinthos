@@ -1,6 +1,37 @@
 # SPDX-License-Identifier: MPL-2.0
 
-function Get-CorinthosPaths {
+$script:CorinthosScope = 'User'
+
+function Select-CorinthosScope([string] $Scope) {
+    if (!$Scope) {
+        $Scope = Read-Host 'Install Corinthos for this User or the whole Machine? [User/Machine]'
+        if (!$Scope) { $Scope = 'User' }
+    }
+    if ($Scope -notin @('User', 'Machine')) { throw 'Choose User or Machine installation scope.' }
+    return $(if ($Scope -eq 'Machine') { 'Machine' } else { 'User' })
+}
+
+function Test-CorinthosAdministrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Assert-CorinthosScope([string] $Scope) {
+    if ($Scope -eq 'Machine' -and !(Test-CorinthosAdministrator)) {
+        throw 'Machine installation requires an administrator PowerShell. Project data stays private to each user.'
+    }
+}
+
+function Get-CorinthosEnvironmentKey([string] $Scope) {
+    if ($Scope -eq 'Machine') {
+        return [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey(
+            'SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+    }
+    return [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+}
+
+function Get-CorinthosPaths([ValidateSet('User', 'Machine')][string] $Scope = 'User') {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
         $env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -or $PSVersionTable.PSVersion -lt [version]'5.1') {
         throw 'Use 64-bit PowerShell 5.1 or newer on x64 Windows.'
@@ -10,8 +41,14 @@ function Get-CorinthosPaths {
         throw 'LOCALAPPDATA must be an absolute local directory suitable for PATH.'
     }
     $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\', '/')
-    $programs = Join-Path $local 'Programs'
-    $install = Join-Path $programs 'Corinthos'
+    $base = if ($Scope -eq 'Machine') {
+        if ($env:ProgramFiles -notmatch '^[A-Za-z]:[\\/][^\\/]' -or $env:ProgramFiles -match '[;%"]') {
+            throw 'ProgramFiles must be an absolute local directory suitable for PATH.'
+        }
+        [IO.Path]::GetFullPath($env:ProgramFiles).TrimEnd('\', '/')
+    } else { Join-Path $local 'Programs' }
+    $programs = Join-Path $base 'Corinthos'
+    $install = Join-Path $programs 'engine'
     $state = Join-Path $local 'Corinthos'
     $paths = @{
         Programs = $programs
@@ -20,12 +57,46 @@ function Get-CorinthosPaths {
         Previous = Join-Path $programs '.Corinthos-previous'
         State = $state
         Cache = Join-Path $state 'cache\install'
+        RuntimeLock = Join-Path $programs '.Corinthos-runtime.lock'
+        Scope = $Scope
     }
-    foreach ($path in $paths.Values) {
+    foreach ($name in @('Programs', 'Install', 'Bin', 'Previous', 'State', 'Cache')) {
+        $path = $paths[$name]
         Assert-PlainPath $path
         if ([IO.File]::Exists($path)) { throw "A file occupies the Corinthos directory $path." }
     }
+    $script:CorinthosScope = $Scope
     return $paths
+}
+
+function Initialize-CorinthosRuntimeLock($Paths) {
+    Assert-PlainPath $Paths.RuntimeLock
+    if ([IO.File]::Exists($Paths.RuntimeLock) -and [IO.FileInfo]::new($Paths.RuntimeLock).Length -ne 0) {
+        throw 'The runtime admission file is not an empty Corinthos lock.'
+    }
+    if (![IO.File]::Exists($Paths.RuntimeLock)) { [IO.File]::WriteAllBytes($Paths.RuntimeLock, [byte[]] @()) }
+    if ($Paths.Scope -eq 'Machine') {
+        $acl = Get-Acl -LiteralPath $Paths.RuntimeLock
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),
+            'Read, Write', 'Allow'))
+        Set-Acl -LiteralPath $Paths.RuntimeLock -AclObject $acl
+    }
+}
+
+function Protect-CorinthosEngine([string] $Directory, [string] $Scope) {
+    Assert-PlainPath $Directory
+    if ($Scope -eq 'Machine') {
+        # Explicit ACLs keep project workers from writing shared application code.
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($entry in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                [Security.Principal.SecurityIdentifier]::new($entry[0]), $entry[1],
+                'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+        }
+        Set-Acl -LiteralPath $Directory -AclObject $acl
+    }
 }
 
 function Assert-PlainPath([string] $Path) {
@@ -42,7 +113,9 @@ function Assert-PlainPath([string] $Path) {
 }
 
 function Enter-CorinthosSetup {
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sid = if ($script:CorinthosScope -eq 'Machine') { 'Machine' } else {
+        [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    }
     $mutex = [Threading.Mutex]::new($false, "Global\Corinthos.Setup.$sid")
     try {
         if (!$mutex.WaitOne(0)) { throw 'Another Corinthos setup is running for this user.' }

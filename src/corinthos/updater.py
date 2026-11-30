@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from corinthos import __version__, user_state
 from corinthos.filesystem import is_link
-from corinthos.runtime_gate import installation_root, plain_path
+from corinthos.runtime_gate import administrator, installation_root, installation_scope, plain_path
 from corinthos.update_manifest import (
     MAX_ARCHIVE,
     MAX_MANIFEST,
@@ -47,7 +47,7 @@ _ACTIVE = {
 _WORKING = {"CHECKING", "STAGING", "WAITING_FOR_EXIT", "INSTALLING"}
 _PHASES = {
     "IDLE": (0, "Choose Check for updates to contact the official release channel."),
-    "UNSUPPORTED": (0, "Updates require the shared per-user Windows installation."),
+    "UNSUPPORTED": (0, "Updates require a managed Windows installation."),
     "CHECKING": (5, "Checking the official stable release and its signature."),
     "AVAILABLE": (
         10,
@@ -86,12 +86,12 @@ _PHASES = {
     ),
 }
 _ERRORS = {
-    "NOT_INSTALLED": "Use the shared per-user Windows installation to update Corinthos.",
+    "NOT_INSTALLED": "Use the managed Windows installation to update Corinthos.",
     "SOURCE_UNAVAILABLE": "The official release source could not be reached. Check your connection and try another check.",
     "INVALID_RELEASE": "The release metadata is malformed or inconsistent. No installed files were replaced.",
     "INCOMPATIBLE_SCHEMA": "This release uses a different workspace format and cannot be installed by this updater.",
     "VERIFICATION_FAILED": "The signature or complete release payload did not verify. No unverified candidate may be installed.",
-    "ACCESS_DENIED": "The updater could not access its owned staging files. Check local permissions and available disk space.",
+    "ACCESS_DENIED": "The updater could not access its owned files. Machine installations require reopening Corinthos as administrator to finish; the staged update is retained.",
     "BUSY": "Another client, active operation or setup owns the installation. Close it, then retry this same operation.",
     "INTERRUPTED": "The update worker stopped before completion. Start a fresh check; the active installation was not replaced.",
     "STARTUP_FAILED": "The candidate failed startup checks; the previous compatible runtime was restored.",
@@ -127,6 +127,14 @@ def _state():
             or not 0 <= record.get("worker_pid", 0) < 2**32
             or type(record.get("restart_gui", False)) is not bool
             or record.get("error") not in {None, *_ERRORS}
+            or record.get("installation_scope", "User") not in {"User", "Machine"}
+            or (
+                "installation_root" in record
+                and (
+                    not isinstance(record["installation_root"], str)
+                    or not Path(record["installation_root"]).is_absolute()
+                )
+            )
         ):
             raise UpdateError("INVALID_STATE")
         version_tuple(record.get("installed_version"))
@@ -301,7 +309,7 @@ def _spawn(action, identity, *, executable=None):
 
 def update_check():
     try:
-        _installed()
+        install = _installed()
     except UpdateError as error:
         return _view(phase="UNSUPPORTED", error=error.code)
     identity = uuid4().hex
@@ -323,6 +331,8 @@ def update_check():
             "updated_at": int(time.time()),
             "worker_pid": 0,
             "restart_gui": False,
+            "installation_root": str(install),
+            "installation_scope": installation_scope(install),
         }
         created.append(True)
         return document
@@ -364,6 +374,9 @@ def update_finish(operation_id, *, restart_gui=False):
     if has_active():
         return busy_status(operation_id)
     identity = _operation_id(operation_id)
+    record = _record(identity)
+    if record.get("installation_scope") == "Machine" and not administrator():
+        return _view(record, error="ACCESS_DENIED")
     if type(restart_gui) is not bool:
         raise ValueError("Invalid restart choice.")
     claimed = []
@@ -405,6 +418,8 @@ def update_finish(operation_id, *, restart_gui=False):
                 str(helper),
                 "-OperationId",
                 identity,
+                "-Scope",
+                record.get("installation_scope", "User"),
             ],
             stdin=subprocess.DEVNULL,
             cwd=root,
@@ -550,7 +565,7 @@ def _check(identity):
 
 def _copy_host(identity):
     root = _op_root(identity)
-    install = Path(os.environ["LOCALAPPDATA"]) / "Programs/Corinthos"
+    install = _installed()
     host = root / "host"
     host.mkdir(mode=0o700)
     total = count = 0
@@ -601,10 +616,13 @@ def helper_plan(identity, *, verify=False):
         if manifest["version"] != record["candidate_version"]:
             raise UpdateError("VERIFICATION_FAILED")
         verify_payload(_op_root(identity) / "candidate", manifest)
-    return {
+    result = {
         key: record[key]
         for key in ("operation_id", "installed_version", "candidate_version", "restart_gui")
     }
+    result["installation_scope"] = record.get("installation_scope", "User")
+    result["installation_root"] = record.get("installation_root")
+    return result
 
 
 def main():

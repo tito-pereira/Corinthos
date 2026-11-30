@@ -1,6 +1,7 @@
 ---
 name: validate-feature
 description: Validate an exact group candidate without merging it into main.
+Model Potency:
 ---
 
 # Validate Feature
@@ -12,6 +13,8 @@ description: Validate an exact group candidate without merging it into main.
 3. Report unavailable or stale required evidence instead of claiming the actions succeeded.
 
 ## Workflow
+
+For deterministic check execution use `corinthos project validate --root PROJECT --group GROUP_ID`. This runs configured testing/checks.json commands without merging. The full codemaster pipeline records validation evidence automatically; do not launch duplicate checks when current bound evidence was supplied.
 
 1. Validate the exact group candidate and record commands, exit outcomes and source revision actually tested.
 2. Perform the relevant CI-like checks without merging or pushing main. Preserve required checks.

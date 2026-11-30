@@ -1,6 +1,7 @@
 ---
 name: create-steps-list
 description: Propose ordered technical tasks for a SQLite-managed Corinthos group.
+Model Potency: High
 ---
 
 # Create Steps List

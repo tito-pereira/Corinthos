@@ -1,6 +1,7 @@
 ---
 name: create-feature
 description: Turn a selected Corinthos task into scoped implementation instructions.
+Model Potency: High
 ---
 
 # Create Feature

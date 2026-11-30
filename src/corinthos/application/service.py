@@ -14,11 +14,15 @@ from corinthos.user_state import read_state, update_state
 
 
 def projects_list():
-    return {
-        "projects": read_state("recent-projects.json", {"version": 1, "projects": []}).get(
-            "projects", []
-        )
-    }
+    from corinthos.projects import ProjectCatalog
+
+    recent = read_state("recent-projects.json", {"version": 1, "projects": []}).get("projects", [])
+    known = {row.get("project_id") for row in recent if isinstance(row, dict)}
+    rows = [
+        *recent,
+        *(project for project in ProjectCatalog().list() if project["project_id"] not in known),
+    ]
+    return {"projects": rows[:64]}
 
 
 def _remember(project):

@@ -1,6 +1,7 @@
 ---
 name: implement-feature
 description: Implement the bound Corinthos task attempt using explicit core tooling.
+Model Potency: High
 ---
 
 # Implement Feature

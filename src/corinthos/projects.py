@@ -43,16 +43,25 @@ def _text(value, label, limit=16_384, *, empty=True):
     return value
 
 
-def validate_source(path, home):
+def validate_source(path, home=None):
     """Keep registered source/worker paths outside protected application binaries."""
-    path = Path(path).absolute()
-    roots = [Path(home).absolute() / "engine"]
+    plain_path(path)
+    path = Path(os.path.abspath(path))
+    roots = [Path(os.path.abspath(home)) / "engine"] if home is not None else []
     if os.environ.get("LOCALAPPDATA"):
         roots.append(Path(os.environ["LOCALAPPDATA"]) / "Programs/Corinthos")
     if os.environ.get("ProgramFiles"):
         roots.append(Path(os.environ["ProgramFiles"]) / "Corinthos")
     for protected in roots:
-        if path == protected or protected in path.parents or path in protected.parents:
+        protected = Path(os.path.abspath(protected))
+        installed = (protected / "installation.json").is_file() or (
+            protected / "engine/installation.json"
+        ).is_file()
+        if (
+            path == protected
+            or protected in path.parents
+            or (installed and path in protected.parents)
+        ):
             raise ValueError("The protected Corinthos engine cannot be a project source/worktree.")
     return path
 
@@ -134,7 +143,7 @@ def read_project(root):
 class ProjectCatalog:
     def __init__(self, home=None):
         chosen = home if home is not None else os.environ.get("CORINTHOS_HOME")
-        self.home = Path(chosen).absolute() if chosen else state_root()
+        self.home = validate_source(chosen if chosen else state_root())
         plain_path(self.home)
         self.database = self.home / "state/corinthos.sqlite3"
         self.directory = self.home / "projects"
@@ -171,6 +180,8 @@ class ProjectCatalog:
         plain_path(path)
         if not path.is_dir():
             raise ValueError("Select an existing repository directory.")
+        if path == self.home or self.home in path.parents or path in self.home.parents:
+            raise ValueError("Select an external repository outside managed Corinthos data.")
         if path == self.home / "engine" or (self.home / "engine") in path.parents:
             raise ValueError("The protected Corinthos engine cannot be a project repository.")
         return str(path)
@@ -275,7 +286,11 @@ class ProjectCatalog:
                 )
             ]
             if not existing and repository:
-                matching = {p["project_id"] for p in self.list() if p["repository"] == repository}
+                matching = {
+                    p["project_id"]
+                    for p in self.list()
+                    if os.path.normcase(p["repository"] or "") == os.path.normcase(repository)
+                }
                 existing = [row for row in self._rows() if row["project_id"] in matching]
             identity = (
                 existing[0]["project_id"]
@@ -287,7 +302,11 @@ class ProjectCatalog:
                 raise ValueError("An unregistered destination already exists and was preserved.")
             store = self._ensure(root, identity, name, description)
             current = _metadata(store)
-            if repository and current.get("repository") not in (None, "", repository):
+            if (
+                repository
+                and current.get("repository")
+                and os.path.normcase(current["repository"]) != os.path.normcase(repository)
+            ):
                 raise ValueError("Project already has another repository; use explicit relink.")
             if repository:
                 _set_metadata(store, repository=repository)
@@ -306,14 +325,33 @@ class ProjectCatalog:
         repository = self._repository(repository)
         store = EngineStore(root)
         with file_lock(store.base / "run.lock", blocking=False):
-            _set_metadata(store, repository=repository)
+            previous = str(store.repository) if store.repository else ""
+            with store.connect() as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO engine_meta VALUES('repository',?)", (repository,)
+                )
+                if os.path.normcase(previous) != os.path.normcase(repository):
+                    db.execute(
+                        "UPDATE engine_requests SET status='interrupted' WHERE status IN ('prepared','dispatched')"
+                    )
+                    db.execute(
+                        "UPDATE engine_runs SET status='interrupted',finished_at=? WHERE status IN ('prepared','running','cancel-requested')",
+                        (now(),),
+                    )
         return self.get(project["project_id"])
 
     def relink(self, project_id, repository):
         return self.register_repository(self.get(project_id)["root"], repository)
 
     def _matching_repository(self, repository):
-        return next((p for p in self.list() if p["repository"] == repository), None)
+        return next(
+            (
+                p
+                for p in self.list()
+                if os.path.normcase(p["repository"] or "") == os.path.normcase(repository)
+            ),
+            None,
+        )
 
     def import_project(self, repository, name=None, description="", analyzer=None):
         """Import without source writes; analyzer runs while Python owns run.lock."""

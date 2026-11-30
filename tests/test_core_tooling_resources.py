@@ -6,6 +6,8 @@ import json
 from importlib.resources import files
 
 REASONING_STAGES = (
+    "analyze-project",
+    "add-group",
     "create-steps-list",
     "create-feature",
     "implement-feature",
@@ -16,6 +18,52 @@ REASONING_STAGES = (
     "codemaster",
 )
 
+TARGET_SKILLS = {
+    "analyze-project",
+    "get-ideas",
+    "get-groups",
+    "add-group",
+    "rmv-group",
+    "add-decision",
+    "rmv-decision",
+    "create-steps-list",
+    "codemaster",
+    "orchestrator",
+    "auto-code",
+    "create-feature",
+    "implement-feature",
+    "review-feature",
+    "guide-feature",
+    "validate-feature",
+    "code-updater",
+    "docs-updater",
+    "clean-reports",
+    "create-project",
+    "import-project",
+}
+
+
+def test_target_skill_inventory_and_approved_potency_defaults():
+    root = files("corinthos.resources")
+    skills = root.joinpath("blueprint/.agents/skills")
+    assert {item.name for item in skills.iterdir() if item.joinpath("SKILL.md").is_file()} == (
+        TARGET_SKILLS
+    )
+    stages = json.loads(root.joinpath("workflows/cor3.json").read_text())["stages"]
+    high = set(REASONING_STAGES) - {"docs-updater"}
+    for name in TARGET_SKILLS:
+        content = skills.joinpath(name, "SKILL.md").read_text(encoding="utf-8")
+        potency = (
+            "High" if name in high else "Medium" if name in {"docs-updater", "add-decision"} else ""
+        )
+        assert f"Model Potency:{' ' + potency if potency else ''}\n" in content
+        assert stages[name]["model_potency"] == (potency or None)
+        if not potency:
+            assert stages[name]["deterministic"] is True
+    for name in ("ponytail/SKILL.md", "ponytail/review/SKILL.md"):
+        guidance = root.joinpath("core_tooling", name).read_text(encoding="utf-8")
+        assert "Model Potency:\n" in guidance
+
 
 def test_bundled_capability_assets_match_inventory():
     root = files("corinthos.resources").joinpath("core_tooling")
@@ -23,10 +71,10 @@ def test_bundled_capability_assets_match_inventory():
     assert manifest["schema_version"] == 1
     assert manifest["ponytail"]["version"] == "5.3.3"
     assert manifest["ponytail"]["main"]["sha256"] == (
-        "f18008471528f0adde90a560d053f85935eed5cee26c447b7177ad24472bcf32"
+        "13f8b3c28f0ce19113b7a160f21d8c28d162fb5506c9cc851bf4d5863babe693"
     )
     assert manifest["ponytail"]["review"]["sha256"] == (
-        "affa0eedca467b58699fafbea28f6f85352aa3e7f23785964bf42f029a291504"
+        "129a160b2dcebbe82a63008e32602ab7357d992b12965e1e74b6073ce430f60a"
     )
     assert manifest["graphify"]["distribution"] == "graphifyy"
     assert manifest["graphify"]["version"] == "0.9.102"
@@ -69,9 +117,7 @@ def test_selected_skills_explicitly_require_actual_core_actions():
     for stage in (
         "get-ideas",
         "get-groups",
-        "add-group",
         "rmv-group",
-        "add-decision",
         "rmv-decision",
     ):
         assert manifest["stages"][stage]["required_actions"] == []

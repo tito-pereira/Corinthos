@@ -16,6 +16,11 @@ _BASE_MODULES = (
     "process_control.py",
     "providers.py",
     "user_state.py",
+    "projects.py",
+    "project_cli.py",
+    "analysis.py",
+    "model_potency.py",
+    "testing.py",
     "resources/__init__.py",
 )
 _ENGINE_MODULES = (
@@ -29,8 +34,21 @@ _ENGINE_MODULES = (
     "telemetry.py",
     "usage.py",
     "api.py",
+    "integration.py",
 )
 _SKILLS = (
+    "analyze-project",
+    "get-ideas",
+    "get-groups",
+    "add-group",
+    "rmv-group",
+    "add-decision",
+    "rmv-decision",
+    "orchestrator",
+    "auto-code",
+    "clean-reports",
+    "create-project",
+    "import-project",
     "create-steps-list",
     "create-feature",
     "guide-feature",
@@ -138,6 +156,7 @@ def _inputs(source):
             read(path.relative_to(source).as_posix())
     read("LICENSE")
     read("docs/internal-engine.md", "README.md")
+    read("docs/managed-projects.md", "managed-projects.md")
     notices = read("docs/third-party.md", "THIRD-PARTY.md")
     payload["THIRD-PARTY.md"] = notices.replace(b"(../LICENSE)", b"(LICENSE)")
     resource_root = package + "resources/core_tooling/"
@@ -164,13 +183,15 @@ def _inputs(source):
         relative = f".agents/skills/{name}/SKILL.md"
         data = read(package + "resources/blueprint/" + relative)
         payload[relative] = data
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        payload[name] = read(package + "resources/blueprint/" + name)
     payload["pyproject.toml"] = _pyproject(_version(payload[package + "__init__.py"]))
     payload["run.ps1"] = b"""# SPDX-License-Identifier: MPL-2.0
 $enginePython = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $enginePython)) {
     throw 'Create .venv and install this folder first; see README.md.'
 }
-& $enginePython -m corinthos.engine @args
+& $enginePython -c 'from corinthos.engine.cli import standalone; raise SystemExit(standalone())' @args
 exit $LASTEXITCODE
 """
     payload[".gitignore"] = b".venv/\n__pycache__/\n*.py[cod]\n*.egg-info/\nbuild/\ndist/\n"

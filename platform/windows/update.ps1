@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 #Requires -Version 5.1
 [CmdletBinding()]
-param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{32}$')][string] $OperationId)
+param(
+    [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{32}$')][string] $OperationId,
+    [ValidateSet('User', 'Machine')][string] $Scope = 'User'
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -33,7 +36,7 @@ function Get-UpdateClients([string] $Install) {
 }
 
 function Enter-UpdateRuntime($Paths) {
-    $path = Join-Path $Paths.Programs '.Corinthos-runtime.lock'
+    $path = $Paths.RuntimeLock
     Assert-PlainPath $path
     if ([IO.File]::Exists($path) -and [IO.FileInfo]::new($path).Length -ne 0) {
         throw 'The runtime admission file is not an empty Corinthos lock.'
@@ -98,7 +101,8 @@ function Restore-UpdateRuntime($Paths, $Plan) {
 }
 
 function Invoke-CorinthosUpdate {
-    $paths = Get-CorinthosPaths
+    Assert-CorinthosScope $Scope
+    $paths = Get-CorinthosPaths -Scope $Scope
     $script:UpdateRoot = Join-Path $paths.State "updates\$OperationId"
     Assert-PlainPath $script:UpdateRoot
     if ($OperationId.Length -ne 32 -or
@@ -110,6 +114,10 @@ function Invoke-CorinthosUpdate {
         $plan.installed_version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
         $plan.candidate_version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
         throw 'The durable update identity is invalid.'
+    }
+    if ($plan.installation_scope -cne $Scope -or ($plan.installation_root -and
+        ![IO.Path]::GetFullPath($plan.installation_root).Equals($paths.Install, [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'The update belongs to a different installation scope or engine root.'
     }
     $mutex = $gate = $null
     $movedOld = $movedCandidate = $false
@@ -159,6 +167,7 @@ function Invoke-CorinthosUpdate {
         $movedOld = $true
         [IO.Directory]::Move($candidate, $paths.Install)
         $movedCandidate = $true
+        Protect-CorinthosEngine $paths.Install $Scope
         Test-UpdateHealth $paths.Install $plan.candidate_version
         Write-InstallManifest $paths.Install 'installed' $plan.candidate_version $script:UpdateRoot
         if ($plan.restart_gui) {

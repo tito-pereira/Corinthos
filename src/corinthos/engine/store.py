@@ -53,7 +53,8 @@ def now():
 
 class EngineStore:
     def __init__(self, root):
-        self.root = Path(root).absolute()
+        plain_path(root)
+        self.root = Path(os.path.abspath(root))
         plain_path(self.root)
         if not self.root.is_dir():
             raise ValueError("Select an existing project directory.")
@@ -76,6 +77,10 @@ class EngineStore:
             raise ValueError("Engine state belongs to another root or schema; it was preserved.")
         self.project_id = metadata["project_id"]
         self.repository = Path(metadata["repository"]) if metadata.get("repository") else None
+        if self.managed and self.repository:
+            from corinthos.projects import validate_source
+
+            self.repository = validate_source(self.repository, self.root.parents[1])
         self.source_root = self.repository or (
             self.root / "repo" if (self.root / "repo").is_dir() else self.root
         )
@@ -83,7 +88,11 @@ class EngineStore:
 
     @classmethod
     def initialize(cls, root, *, managed=False, project_id=None):
-        root = Path(root).absolute()
+        from corinthos.projects import validate_source
+
+        validate_source(root)
+        plain_path(root)
+        root = Path(os.path.abspath(root))
         plain_path(root)
         if not root.is_dir():
             raise ValueError("Select an existing project directory.")
@@ -166,7 +175,10 @@ class EngineStore:
     def _worktree(self, value):
         if not value.strip():
             raise ValueError("A group needs an existing working directory.")
-        worktree = Path(value).absolute()
+        if not Path(value).is_dir():
+            raise ValueError("A group needs an existing working directory.")
+        plain_path(value)
+        worktree = Path(os.path.abspath(value))
         if self.managed:
             from corinthos.projects import validate_source
 

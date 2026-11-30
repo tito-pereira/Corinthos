@@ -7,6 +7,38 @@ from corinthos.engine.store import EngineStore
 from corinthos.engine.telemetry import Telemetry
 
 
+def execute(root, group_ids, provider, *, cancelled=lambda: False, on_started=None):
+    from corinthos.engine.workflow import CoreEngine
+    from corinthos.providers import command_for
+
+    if EngineStore(root).managed:
+        from corinthos.engine.integration import run_pipeline
+
+        return run_pipeline(
+            root,
+            group_ids,
+            command_for(provider),
+            provider_name=provider,
+            cancelled=cancelled,
+            on_started=on_started,
+        )
+    with CoreEngine(root) as engine:
+        return engine.run_groups(
+            group_ids,
+            command_for(provider),
+            provider_name=provider,
+            cancelled=cancelled,
+            on_started=on_started,
+        )
+
+
+def cancel(root, run_id):
+    from corinthos.engine.workflow import CoreEngine
+
+    with CoreEngine(root) as engine:
+        return engine.cancel(run_id)
+
+
 def _bounded(value, sequences):
     counts = {name: len(rows) for name, rows in sequences.items()}
     for rows in sequences.values():
@@ -39,11 +71,14 @@ def status(root):
         "project_id": store.project_id,
         "root": str(store.root),
         "ideas": store.list("idea"),
+        "decisions": store.list("decision"),
         "groups": store.list("group"),
         "tasks": store.list("task"),
         "runs": runs,
     }
-    return _bounded(value, {name: value[name] for name in ("ideas", "groups", "tasks", "runs")})
+    return _bounded(
+        value, {name: value[name] for name in ("ideas", "decisions", "groups", "tasks", "runs")}
+    )
 
 
 def report(root, run_id, budget=None):

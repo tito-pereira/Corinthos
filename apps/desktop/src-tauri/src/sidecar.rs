@@ -438,6 +438,7 @@ fn resolve_python() -> Result<PathBuf> {
         )
         .join("Programs")
         .join("Corinthos")
+        .join("engine")
         .join("runtime")
         .join("python.exe");
         if ordinary_executable(&path) {

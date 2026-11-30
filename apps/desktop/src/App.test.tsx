@@ -50,7 +50,134 @@ describe("two-page GUI",()=>{
     await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());await click("Task List");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
     await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());
     expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.summary")).toHaveLength(2);expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
-    await click("Execute Tasks");expect(host.textContent).toContain("No Tasks Yet");
+    await click("Execute Task");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
+  });
+  it("creates without requiring a configured provider",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:["gui.projects"]},providers:{providers:[]}};
+      if(args?.method==="gui.create")return{ok:true,value:{operation_id:"create-op",kind:"create",status:"SUCCEEDED",phase:"Done",project,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Create Project");
+    expect(host.querySelector<HTMLButtonElement>("[role=dialog] button[type=submit]")?.disabled).toBe(false);
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke.mock.calls.find(call=>call[1]?.method==="gui.create")?.[1].params.provider).toBeUndefined();
+    expect(host.textContent).toContain("This is the Fixture project page");
+  });
+  it("selects explicit groups before dispatching codemaster",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.summary"&&args.params.kind==="tasks")return{ok:true,value:{kind:"tasks",empty:false,items:["First group","Second group"],groups:[{id:"group-one",title:"First group",status:"pending"},{id:"group-two",title:"Second group",status:"pending"}]}};
+      if(args?.method==="gui.execute")return{ok:true,value:{empty:false,operation:{operation_id:"execute-op",kind:"execute",status:"RUNNING",phase:"Executing",project,run:null}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    expect(host.querySelectorAll("[role=dialog] input[type=checkbox]")).toHaveLength(2);
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
+    await act(async()=>host.querySelectorAll<HTMLInputElement>("[role=dialog] input[type=checkbox]")[1].click());
+    await click("Execute selected groups");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"local",group_ids:["group-two"]}});
+  });
+  it("loads further groups without losing earlier selections or project identity",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.summary")return{ok:true,value:args.params.cursor===100?{kind:"tasks",empty:false,items:["Later group"],groups:[{id:"later",title:"Later group",status:"pending"}],next_cursor:null}:{kind:"tasks",empty:false,items:["First group"],groups:[{id:"first",title:"First group",status:"pending"}],next_cursor:100}};
+      if(args?.method==="gui.execute")return{ok:true,value:{empty:false,operation:{operation_id:"execute-op",kind:"execute",status:"RUNNING",phase:"Executing",project,run:null}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await act(async()=>host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!.click());
+    await click("Load more");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.summary",params:{project,kind:"tasks",cursor:100}});
+    const boxes=host.querySelectorAll<HTMLInputElement>("[role=dialog] input[type=checkbox]");
+    expect(boxes).toHaveLength(2);expect(boxes[0].checked).toBe(true);
+    await act(async()=>boxes[1].click());await click("Execute selected groups");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"local",group_ids:["first","later"]}});
+  });
+  it("opens group selection without a provider and only disables execution",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:["gui.projects"]},providers:{providers:[]}};
+      if(args?.method==="gui.summary")return{ok:true,value:{kind:"tasks",empty:false,items:["First group"],groups:[{id:"first",title:"First group",status:"pending"}],next_cursor:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    expect(host.querySelector("[role=dialog] input[type=checkbox]")).not.toBeNull();
+    expect(button("Execute selected groups").disabled).toBe(true);
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Configure provider");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
+  });
+  it("collects an import description and retains recoverable failures",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    const failed={...project,status:"failed",import_error:"Analysis unavailable"};
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:"import-op",kind:"import",status:"FAILED",phase:"Analysis",project:failed,run:null,error:"Analysis unavailable"}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Import Project");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import")).toBe(false);
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Project description");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.textContent).toContain("Import incomplete");
+    await click("Retry import");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.projects",params:{}});
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import"&&call[1].params.action==="retry"&&call[1].params.project.project_id===failed.project_id)).toBe(true);
+  });
+  it("keeps Update open when an earlier import retry finishes",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:"retry-op",kind:"import",status:args.params.action==="retry"?"RUNNING":"FAILED",phase:"Analysis",project:{...project,status:"failed"},run:null,error:"Retry analysis"}}};
+      if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"retry-op",kind:"import",status:"SUCCEEDED",phase:"Done",project,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Retry import");await click("Update");
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+    expect(host.textContent).toContain("Welcome to Corinthos");
+  });
+  it("does not cancel a background import when closing Update",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:"retry-op",kind:"import",status:args.params.action==="retry"?"RUNNING":"FAILED",phase:"Analysis",project:{...project,status:"failed"},run:null,error:"Retry analysis"}}};
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"retry-op",kind:"import",status:"CANCELLED",phase:"Stopped",project:null,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Retry import");await click("Update");
+    await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.operation.cancel")).toBe(false);
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+  });
+  it("discards an incomplete import through its detached operation",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:args.params.action==="discard"?"discard-import-op":"import-op",kind:"import",status:args.params.action==="discard"?"RUNNING":"FAILED",phase:"Import",project:args.params.action==="discard"?null:{...project,status:"failed"},run:null,error:"Retry analysis"}}};
+      if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"discard-import-op",kind:"import",status:"SUCCEEDED",phase:"Done",project:null,run:null,result:{discarded:project.project_id,message:"Owned import discarded"}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Discard incomplete import");
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
+    expect(host.querySelector("[aria-label='Incomplete project import']")).toBeNull();
+    expect(host.textContent).toContain("Owned import discarded");
+    expect(host.textContent).not.toContain("operation failed");
+  });
+  it("keeps codemaster histories out of legacy Apply and Discard actions",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.runs")return{ok:true,value:{runs:[{run_id:"engine-run",skill:"codemaster",status:"FAILED",integrated:false,error:null,engine:true}]}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");
+    expect(host.querySelector(".run-card")?.textContent).toContain("Task history retained");
+    expect(Array.from(host.querySelectorAll(".run-card button")).map(button=>button.textContent)).not.toContain("Apply Changes");
+    expect(Array.from(host.querySelectorAll(".run-card button")).map(button=>button.textContent)).not.toContain("Discard");
   });
   it("retires discarded runs without polling removed artifacts",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;

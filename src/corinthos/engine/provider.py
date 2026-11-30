@@ -45,8 +45,12 @@ class CommandProvider:
         ):
             source.write(payload)
             source.seek(0)
+            model = request.get("requested_model")
+            if any("{model}" in argument for argument in self.command) and not model:
+                raise ValueError("The provider command needs a configured project model mapping.")
+            command = [argument.replace("{model}", model or "") for argument in self.command]
             managed = start_process(
-                self.command,
+                command,
                 cwd=worktree,
                 stdin=source,
                 stdout=output,

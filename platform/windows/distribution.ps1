@@ -120,7 +120,7 @@ function New-PrivateRuntimeCandidate([string] $Source, $Paths, [string] $Work, [
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.schema -ne 1 -or $manifest.python.version -cne '3.14.10' -or
         $manifest.python.filename -cne 'python-3.14.10-embed-amd64.zip' -or
-        $manifest.wheels.Count -ne 3) {
+        $manifest.wheels.Count -lt 3 -or $manifest.wheels.Count -gt 150) {
         throw 'The distribution manifest does not describe the supported private runtime and dependencies.'
     }
     $candidate = Join-Path $Work 'candidate'
@@ -175,7 +175,7 @@ function Invoke-PrivatePython([string] $Install, [string[]] $Arguments) {
 
 function Test-InstallCandidate([string] $Install) {
     $probe = @'
-import platform, sys
+import json, platform, sys
 from importlib.resources import files
 from pathlib import Path
 from cryptography.exceptions import InvalidSignature
@@ -183,6 +183,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 import corinthos
 from corinthos.workspace import WORKSPACE_FORMAT
 from corinthos.application import service
+from corinthos.engine.workflow import CoreEngine
+from langgraph.checkpoint.sqlite import SqliteSaver
+import graphify
 assert platform.python_version() == '3.14.10' and sys.flags.isolated and sys.flags.no_site
 runtime = Path(sys.executable).resolve().parent
 app = runtime.parent / 'app'
@@ -191,7 +194,8 @@ assert Path(corinthos.__file__).resolve().is_relative_to(app)
 assert WORKSPACE_FORMAT == 1
 blueprint = files('corinthos.resources').joinpath('blueprint')
 skills = blueprint.joinpath('.agents', 'skills')
-assert len([entry for entry in skills.iterdir() if entry.joinpath('SKILL.md').is_file()]) == 19
+stages = json.loads(files('corinthos.resources').joinpath('workflows/cor3.json').read_text())['stages']
+assert {entry.name for entry in skills.iterdir() if entry.joinpath('SKILL.md').is_file()} == set(stages)
 assert {'project.init', 'skill.run', 'run.cancel', 'continuity.save', 'update.finish'} <= service.OPERATIONS.keys()
 key = Ed25519PublicKey.from_public_bytes(bytes.fromhex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'))
 signature = bytes.fromhex('e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b')
@@ -234,6 +238,7 @@ function Write-InstallManifest([string] $Install, [string] $State, [string] $Ver
         state = $State
         version = $Version
         python = '3.14.10'
+        scope = if ($script:CorinthosScope) { $script:CorinthosScope } else { 'User' }
         artifact_manifest_sha256 = (Get-FileHash -LiteralPath (Join-Path $Install 'resources\artifacts.json')).Hash.ToLowerInvariant()
         entries = @($entries | Sort-Object)
     }

@@ -1,6 +1,7 @@
 ---
 name: review-feature
 description: Independently review the bound Corinthos task attempt without editing its implementation.
+Model Potency: High
 ---
 
 # Review Feature

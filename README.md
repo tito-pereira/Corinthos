@@ -22,7 +22,9 @@ corinthos project open --root <absolute-project-path>
 corinthos skill list --root <absolute-project-path>
 ```
 
-Workspace initialization fills missing blueprint files, including all 19 bundled skills. Existing repository content, context, custom instructions and customized skills remain intact. The retained workspace API uses `context_agents/corinthos/` for identity/continuity and numbered `task/task_N/` artifacts.
+For the managed layout, use `corinthos project create` or `corinthos project import`. Python provisions a cataloged project and registers an external repository without copying it. Five fixed context documents, project testing definitions and separate application/checkpoint databases live in the Corinthos data area. Failed imports retain resumable state; re-import preserves authored context and last-good content. See [managed projects, analysis, model selection and CI](docs/managed-projects.md).
+
+The retained `project init` interface fills missing legacy blueprint content, including the 21 target skills. Existing repository content, context, custom instructions and customized skills remain intact. Older `context_agents/corinthos/` workspaces remain explicit compatibility inputs; `project migrate` preserves their database histories in the managed layout.
 
 ## Use the internal core
 
@@ -77,7 +79,7 @@ Cleanup saves the summary before removing temporary artifacts, preserves pending
 
 The Windows desktop has two pages: Main and Project. Main conversation is independent of remembered projects; Project conversation uses its workspace instructions, context and local skills. The left sidebar provides project creation/resumption/import or project ideas/tasks/execution, with Update anchored in its footer. The locally packaged temple/wordmark reference supplies the navy, silver, gold and cyan identity. See the [GUI guide](docs/gui.md).
 
-Creation invokes the real local `create-project` skill, retains name/description and publishes only successful owned staging. Unmanaged source import makes a disclosed independent working copy, preserving the original files and Git metadata. Project conversation/task results stay isolated until Apply Changes succeeds; Discard retains an outcome summary. See [backend operations](docs/backend.md) and [architecture](docs/architecture.md).
+Managed creation uses the shared deterministic Python operation. Import registers the selected external repository, preserves the description and performs graph-first analysis. Idea List shows decisions, Task List shows implementation groups, and Execute Task selects groups for codemaster; empty views show `Nothing Yet`. Resume retains recent projects and Choose Other. Project conversation results keep their scoped Apply/Discard/Cancel behavior. See [backend operations](docs/backend.md), [managed projects](docs/managed-projects.md) and [architecture](docs/architecture.md).
 
 ```text
 python -m pytest

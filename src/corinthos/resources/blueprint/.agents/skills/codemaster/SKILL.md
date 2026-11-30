@@ -1,9 +1,14 @@
 ---
 name: codemaster
 description: Assess group integration evidence while Python serializes validation and integration.
+Model Potency: High
 ---
 
 # Codemaster
+
+## Python Invocation
+
+For a new manual execution, use `corinthos engine codemaster --root PROJECT --group GROUP_ID --command-json COMMAND_JSON`, repeating `--group` for the selected independent groups. Python owns execution, CI validation, pull-request publication and serial integration. `--local` validates candidates without remote publication. If this skill is already running as a bound integration assessment, consume its supplied request instead of starting another codemaster.
 
 ## Required Actions
 

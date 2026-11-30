@@ -40,3 +40,7 @@ Previously present Cargo.toml and uv.lock changes are unrelated and must not be 
 ## Excluded ideas
 
 Live admission of additional groups, automatic per-merge code/docs updates, Atlas, interactive project graph UI, evaluator twins and hosted/provider scheduling remain parked. No permanent cloud services are introduced.
+
+## Owner validation clarification
+
+On 2026-11-30 the owner explicitly waived visual testing and will perform it personally. Functional button behavior, project binding and internal engine/storage correctness remain required automated acceptance criteria. A visual browser/desktop pass is not a delivery gate for this batch.

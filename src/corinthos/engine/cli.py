@@ -26,6 +26,8 @@ def parser():
         "result",
         "export",
         "run",
+        "codemaster",
+        "integrate",
         "cancel",
         "recover",
         "report",
@@ -44,11 +46,20 @@ def parser():
         if action == "result":
             command.add_argument("--request", required=True)
             command.add_argument("--file", required=True)
-        if action == "run":
+        if action in {"run", "codemaster", "integrate"}:
             command.add_argument("--group", action="append", required=True)
             command.add_argument("--command-json", required=True)
             command.add_argument("--max-attempts", type=int, default=3)
             command.add_argument("--timeout", type=float, default=3600)
+        if action in {"codemaster", "integrate"}:
+            command.add_argument(
+                "--local",
+                action="store_true",
+                help="Validate a candidate without publishing or updating main.",
+            )
+            command.add_argument("--remote", default="origin")
+            command.add_argument("--base", default="main")
+            command.add_argument("--provider-name", default="command")
         if action in {"cancel", "recover", "report"}:
             command.add_argument("--run-id", required=True)
         if action == "report":
@@ -71,7 +82,7 @@ def parser():
                     command.add_argument("--description", default="" if action == "add" else None)
                 if kind == "group":
                     command.add_argument("--idea", required=action == "add")
-                    command.add_argument("--worktree", required=action == "add")
+                    command.add_argument("--worktree")
                 if kind == "task":
                     command.add_argument("--group", required=action == "add")
                     command.add_argument("--acceptance", default="" if action == "add" else None)
@@ -118,11 +129,32 @@ def execute(args):
                 fields[new] = fields.pop(old)
         if args.record_action == "edit":
             return store.update(args.kind, args.id, **fields)
+        if args.kind == "group" and "worktree" not in fields:
+            from corinthos.engine.integration import create_group
+
+            return create_group(args.root, fields["idea_id"], fields["title"])
         return store.add(args.kind, **fields)
     if args.action == "attempt":
         return store.attempt(args.task, args.instructions)
     if args.action == "export":
         return {name: str(path) for name, path in store.export_task(args.task).items()}
+    if args.action in {"codemaster", "integrate"}:
+        from corinthos.engine.integration import IntegrationQueue, run_pipeline
+
+        options = dict(
+            command=json.loads(args.command_json),
+            provider_name=args.provider_name,
+            publish=not args.local,
+            remote=args.remote,
+            base=args.base,
+        )
+        if args.action == "integrate":
+            return IntegrationQueue(args.root, timeout=args.timeout).integrate(
+                args.group, **options
+            )
+        return run_pipeline(
+            args.root, args.group, max_attempts=args.max_attempts, timeout=args.timeout, **options
+        )
     with CoreEngine(args.root) as engine:
         if args.action == "context":
             return engine.context(
@@ -149,7 +181,12 @@ def main(argv=None):
     try:
         value = execute(args)
         print(json.dumps(value, ensure_ascii=True, indent=2))
-        return 2 if args.action == "run" and value.get("status") != "success" else 0
+        return (
+            2
+            if args.action in {"run", "codemaster", "integrate"}
+            and value.get("status") not in {"success", "validated"}
+            else 0
+        )
     except (
         CorinthosError,
         ValueError,
@@ -165,4 +202,8 @@ def main(argv=None):
 
 def standalone(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["project"]:
+        from corinthos.project_cli import main as project_main
+
+        return project_main(argv[1:])
     return main(argv[1:] if argv[:1] == ["engine"] else argv)

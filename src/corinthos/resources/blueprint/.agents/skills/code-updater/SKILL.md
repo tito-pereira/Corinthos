@@ -1,6 +1,7 @@
 ---
 name: code-updater
 description: Perform scoped source cleanup with explicit impact evidence and preserved behavior.
+Model Potency: High
 ---
 
 # Code Updater

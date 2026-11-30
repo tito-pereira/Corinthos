@@ -34,13 +34,34 @@ def installation_root() -> Path | None:
     value = os.environ.get("LOCALAPPDATA", "")
     if not value or not Path(value).is_absolute() or Path(value).drive.startswith("\\\\"):
         raise RuntimeError("LOCALAPPDATA must identify a local user directory.")
-    root = Path(value) / "Programs" / "Corinthos"
-    if os.path.normcase(os.path.abspath(sys.executable)) != os.path.normcase(
-        str(root / "runtime/python.exe")
+    user = Path(value) / "Programs" / "Corinthos"
+    roots = [user / "engine", user]  # Recognize the old user layout for explicit recovery.
+    program_files = os.environ.get("ProgramFiles", "")
+    if program_files and Path(program_files).is_absolute():
+        roots.insert(1, Path(program_files) / "Corinthos/engine")
+    executable = os.path.normcase(os.path.abspath(sys.executable))
+    for root in roots:
+        if executable == os.path.normcase(str(root / "runtime/python.exe")):
+            plain_path(root)
+            return root
+    return None
+
+
+def installation_scope(root=None) -> str:
+    root = root or installation_root()
+    program_files = os.environ.get("ProgramFiles", "")
+    if (
+        root
+        and program_files
+        and os.path.normcase(str(root))
+        == os.path.normcase(str(Path(program_files) / "Corinthos/engine"))
     ):
-        return None
-    plain_path(root)
-    return root
+        return "Machine"
+    return "User"
+
+
+def administrator() -> bool:
+    return os.name == "nt" and bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
 @contextmanager

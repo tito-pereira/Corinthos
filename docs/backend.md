@@ -11,7 +11,7 @@ The `corinthos engine` CLI operates on the internal SQLite/LangGraph core. It in
 | `engine.status` | `root` | Core initialization/project status |
 | `engine.report` | `root`, `run_id`; optional `budget` | Scoped operation/usage report with health and coverage |
 
-Both report consumers use the same Python query implementation. The native method allowlist and typed bridge admit these read-only methods for UI reuse. They do not dispatch a provider. Existing GUI conversation/task buttons retain their workspace interactions; a new cor3 execution UI is outside this change.
+Both report consumers use the same Python query implementation. The native method allowlist and typed bridge admit these read-only methods without dispatching a provider. Managed GUI execution now calls the selected-group codemaster pipeline; conversation and legacy workspace interactions retain their scoped operation lifecycle.
 
 Usage is nullable when unavailable. Per-call reported and estimated amounts remain separate, while run/session summaries keep their declared scope. A budget percentage requires a positive supplied denominator and is unrelated to completion or solution quality. Telemetry excludes prompts, completions, raw tool/provider payloads and environment values. Action receipts and task reports remain separate local operational records.
 
@@ -43,6 +43,8 @@ The native `workspace_request` allowlist admits the replacement operations and r
 
 
 ## Desktop interactions
+
+Managed `gui.create` accepts name/description and optional repository, with provider retained only as a compatible optional argument. `gui.import` accepts path/description/provider or a project-bound retry/discard action. `gui.summary` accepts an optional nonnegative cursor and returns bounded items/groups, next_cursor and truncation state. `gui.execute` accepts explicit group_ids bound to the selected project. Empty list/selection results use Nothing Yet. These extend the existing native method names rather than exposing an alternate transport. Engine run references carry engine=true so clients do not offer legacy Apply/Discard over retained SQL histories.
 
 GUI operations return `{ok: true, value: ...}` or a bounded `{ok: false, error: ...}` result so application read/conflict failures remain actionable without exposing transport internals. Mutations still require JSON-RPC request IDs. Native admission lists every supported name explicitly.
 

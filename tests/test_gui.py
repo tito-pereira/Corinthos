@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from corinthos import gui, providers, runtime, workspace
-from corinthos.errors import ConflictError, IntegrityError
+from corinthos.errors import ConflictError
 from corinthos.filesystem import read_json
 
 
@@ -56,9 +56,9 @@ def project(tmp_path, name):
     return gui.project_ref(root)
 
 
-def test_creation_runs_skill_before_publication_and_retains_metadata(local_provider):
+def test_creation_uses_python_and_retains_metadata(local_provider):
     started = time.monotonic()
-    op = gui.create("Temple Project", "The supplied description", "fixture")
+    op = gui.create("Temple Project", "The supplied description")
     assert time.monotonic() - started < 2
     final = wait(op)
     assert final["status"] == "SUCCEEDED", final
@@ -66,57 +66,51 @@ def test_creation_runs_skill_before_publication_and_retains_metadata(local_provi
     root = Path(selected["root"])
     assert selected["name"] == "Temple Project"
     assert selected["description"] == "The supplied description"
-    assert (root / "context/skill-created.md").read_text() == "actual create-project invocation"
+    assert not (root / "context/skill-created.md").exists()
+    assert len(list((root / "context").iterdir())) == 5
     assert "The supplied description" in (root / "context/PROJECT.md").read_text()
     assert workspace.open_project(root)["root"] == str(root)
     assert runtime.list_runs(root) == []
     assert final["run"] is None
     assert gui.projects()["projects"][0]["project_id"] == selected["project_id"]
-    assert not list(root.parent.glob(".corinthos-stage-*"))
-    with pytest.raises(ConflictError):
-        gui.create("Temple Project", "collision", "fixture")
+    repeated = wait(gui.create("Temple Project", "Preserve original description"))
+    assert repeated["project"]["project_id"] == selected["project_id"]
 
 
-def test_creation_cancel_and_bad_provider_never_publish_or_register(local_provider):
-    op = gui.create("Cancelled", "slow-request", "fixture")
+def test_creation_cancellation_before_provisioning_preserves_catalog(local_provider, monkeypatch):
+    monkeypatch.setattr(gui, "_launch_operation", lambda _: None)
+    op = gui.create("Cancelled", "description", "missing")
     gui.operation_cancel(op["operation_id"])
-    final = wait(op)
+    gui.perform(op["operation_id"])
+    final = gui.operation_get(op["operation_id"])
     assert final["status"] == "CANCELLED", final
-    assert not (gui.projects_base() / "Cancelled").exists()
     assert gui.projects()["projects"] == []
-    with pytest.raises(IntegrityError):
-        gui.create("Bad provider", "description", "missing")
-    assert not (gui.projects_base() / "Bad provider").exists()
 
 
-def test_import_preserves_original_dirty_source_context_and_resolves_enclosing_root(
-    local_provider, tmp_path
-):
-    # An unmanaged source must be outside this checkout's containing workspace.
+def test_import_preserves_external_source_and_resolves_enclosing_root(local_provider, tmp_path):
     with tempfile.TemporaryDirectory(prefix="corinthos-import-") as temporary:
         source = Path(temporary) / "Existing"
         (source / "src").mkdir(parents=True)
         (source / ".git").mkdir()
         (source / ".git/config").write_text("original metadata")
-        (source / "src/untracked.py").write_text("uncommitted source")
+        (source / "src/untracked.py").write_text("def example():\n    return 1\n")
         (source / "context").mkdir()
         (source / "context/PROJECT.md").write_text("custom project context")
         (source / "README.md").write_text("custom readme")
         before = {
             str(p.relative_to(source)): p.read_bytes() for p in source.rglob("*") if p.is_file()
         }
-        final = wait(gui.import_selected(str(source))["operation"])
+        final = wait(gui.import_selected(str(source), "Owner purpose")["operation"])
         assert final["status"] == "SUCCEEDED", final
         root = Path(final["project"]["root"])
-        assert (root / "repo/src/untracked.py").read_text() == "uncommitted source"
-        assert "custom project context" in (root / "context/PROJECT.md").read_text()
-        assert (root / "README.md").read_text() == "custom readme"
-        assert not (root / "repo/.git").exists()
+        assert not (root / "repo").exists()
+        assert final["project"]["repository"] == str(source)
+        assert "Owner purpose" in (root / "context/PROJECT.md").read_text()
         assert {
             str(p.relative_to(source)): p.read_bytes() for p in source.rglob("*") if p.is_file()
         } == before
-        assert gui.open_selected(str(root / "repo/src"))["root"] == str(root)
-        assert "independent working copy" in final["message"]
+        assert gui.open_selected(str(source / "src"))["root"] == str(root)
+        assert "external repository" in final["message"]
 
 
 def test_main_and_project_conversation_scope_context_output_and_apply(local_provider, tmp_path):

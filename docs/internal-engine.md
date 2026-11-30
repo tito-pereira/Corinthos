@@ -18,7 +18,18 @@ The standalone console accepts `corinthos engine ...` and `corinthos-engine ...`
 
 ## Project records
 
-Initialize an existing project directory. Use absolute paths and keep the IDs returned by each command:
+For the managed architecture, start with an external repository and keep the returned project root and identity:
+
+```text
+corinthos project import --repository REPOSITORY --description "Project purpose"
+corinthos project list
+corinthos project retry --project-id PROJECT_ID
+corinthos project analyze --root MANAGED_PROJECT
+```
+
+The standalone distribution supports the same `project` commands. [Managed projects](managed-projects.md) describes catalog/storage ownership, retained failures, model mappings and CI. Concrete provider mappings remain blank until configured; logical skill defaults are supplied. Use a provider JSON adapter explicitly when model inference is wanted during import/analysis.
+
+The earlier engine initialization remains available for existing directory-based workflows. Use absolute paths and keep the IDs returned by each command:
 
 ```text
 corinthos engine init --root PROJECT
@@ -83,6 +94,18 @@ Only a successful `create-steps-list` response imports `tasks`. Supply at most 1
 `findings` is optional JSON evidence retained with the response. The engine does not interpret it or change routing from it; review/guide routing uses `status`, and corrections use `instructions`. Planning edits are blocked while a run owns the project. A worker keeps the worktree admitted for its execution.
 
 ## Run through a command adapter
+
+Managed projects can create a unique group branch/worktree and run the complete codemaster pipeline:
+
+```text
+corinthos engine add-group --root PROJECT --idea IDEA_ID --title "Independent change"
+corinthos engine codemaster --root PROJECT --group GROUP_ID --command-json '["/absolute/provider","argument"]'
+corinthos engine integrate --root PROJECT --group GROUP_ID --command-json '["/absolute/provider","argument"]' --local
+```
+
+The full pipeline plans empty groups, executes ordered tasks, validates group code without merging, publishes pull requests through an authenticated GitHub CLI, and serially tests merge candidates against the current remote base before normal non-force publication. It preserves the external source checkout and complete attempt histories. Configure Git identity/remotes, native JSON provider adapter and testing/checks.json first; missing publication/check capabilities produce a retained blocked outcome. `--local` validates without pushing or creating a pull request. It is not evidence of a remote merge.
+
+For the task loop alone:
 
 ```text
 corinthos engine run --root PROJECT --group GROUP_ID --command-json '["/absolute/provider","argument"]'

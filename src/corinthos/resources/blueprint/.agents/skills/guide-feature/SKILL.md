@@ -1,6 +1,7 @@
 ---
 name: guide-feature
 description: Assess implementation/review evidence and propose the next correction for a Corinthos task.
+Model Potency: High
 ---
 
 # Guide Feature

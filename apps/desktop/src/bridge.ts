@@ -2,9 +2,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export interface ProjectRef { root: string; project_id: string; workspace_format: number; name: string; description: string; import_source?: string | null }
+export interface ProjectRef { root: string; project_id: string; workspace_format: number; name: string; description: string; import_source?: string | null; repository?: string | null; status?: string; import_error?: string; managed?: boolean }
+export interface ProjectSummary { kind: string; empty: boolean; items: string[]; groups?: {id: string; title: string; status: string}[]; next_cursor?: number | null; truncated?: boolean }
 export interface ProviderStatus { provider: string; available: boolean; command: string[] }
-export interface RunRef { run_id: string; project_id: string }
+export interface RunRef { run_id: string; project_id: string; engine?: boolean }
 export interface GuiOperation {
   operation_id: string; kind: "create" | "import" | "conversation" | "execute" | "action";
   status: "STARTING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "INTERRUPTED";
@@ -14,7 +15,7 @@ export interface GuiOperation {
 }
 export interface ChatMessage { role: "user" | "assistant"; text: string; status?: string; error?: string; operation_id?: string; run_id?: string; truncated?: boolean }
 export interface Conversation { conversation_id: string; kind: "main" | "project"; project: ProjectRef | null; messages: ChatMessage[]; omitted: number }
-export interface RunStatus { run_id: string; status: GuiOperation["status"]; integrated: boolean; error: string | null; output_tail?: string }
+export interface RunStatus { run_id: string; status: GuiOperation["status"]; integrated: boolean; error: string | null; output_tail?: string; engine?: boolean }
 export interface EngineIdea { id: string; title: string; description: string }
 export interface EngineGroup { id: string; idea_id: string; title: string; worktree: string; status: string }
 export interface EngineTask { id: string; group_id: string; title: string; description: string; acceptance: string; position: number; status: string }
@@ -87,17 +88,19 @@ export const bridge = {
   restart: () => invoke<BackendSnapshot>("restart_backend"),
   selectProjectDirectory: () => invoke<string | null>("select_project_directory"),
   projects: () => gui<{projects: (ProjectRef & { available: boolean })[]; base: string}>("gui.projects", {}),
-  createProject: (name: string, description: string, provider: string) => gui<GuiOperation>("gui.create", { name, description, provider }),
+  createProject: (name: string, description: string, provider?: string, repository?: string) => gui<GuiOperation>("gui.create", { name, description, ...(provider ? {provider} : {}), ...(repository ? {repository} : {}) }),
   openProject: (path: string) => gui<ProjectRef>("gui.open", { path }),
-  importProject: (path: string) => gui<{project?: ProjectRef; operation?: GuiOperation}>("gui.import", { path }),
+  importProject: (path: string, description = "", provider?: string) => gui<{project?: ProjectRef; operation?: GuiOperation}>("gui.import", { path, description, ...(provider ? {provider} : {}) }),
+  retryImport: (project: ProjectRef, provider?: string) => gui<{project?: ProjectRef; operation?: GuiOperation}>("gui.import", {path: project.root, action: "retry", project, ...(provider ? {provider} : {})}),
+  discardImport: (project: ProjectRef) => gui<{project?: ProjectRef; operation?: GuiOperation; discarded?: string; message?: string}>("gui.import", {path: project.root, action: "discard", project}),
   operation: (operation_id: string) => gui<GuiOperation>("gui.operation.get", { operation_id }),
   cancelOperation: (operation_id: string) => gui<GuiOperation>("gui.operation.cancel", { operation_id }),
   conversation: (project: ProjectRef | null) => gui<Conversation>("gui.conversation.open", { project }),
   conversationGet: (conversation_id: string) => gui<Conversation>("gui.conversation.get", { conversation_id }),
   send: (conversation_id: string, message: string, provider: string) => gui<GuiOperation>("gui.conversation.send", { conversation_id, message, provider }),
   output: (conversation_id: string, run_id: string, cursor: number) => gui<{text: string; cursor: number; complete: boolean}>("gui.conversation.output", { conversation_id, run_id, cursor }),
-  summary: (project: ProjectRef, kind: "ideas" | "tasks") => gui<{kind: string; empty: boolean; items: string[]}>("gui.summary", { project, kind }),
-  execute: (project: ProjectRef, provider: string) => gui<{empty: boolean; message?: string; operation?: GuiOperation}>("gui.execute", { project, provider }),
+  summary: (project: ProjectRef, kind: "ideas" | "tasks", cursor?: number) => gui<ProjectSummary>("gui.summary", { project, kind, ...(cursor === undefined ? {} : {cursor}) }),
+  execute: (project: ProjectRef, provider: string, group_ids?: string[]) => gui<{empty: boolean; message?: string; operation?: GuiOperation}>("gui.execute", { project, provider, ...(group_ids === undefined ? {} : {group_ids}) }),
   run: (project: ProjectRef, run_id: string) => gui<RunStatus>("gui.run.get", { project, run_id }),
   runs: (project: ProjectRef) => gui<{runs: (RunStatus & {skill: string})[]}>("gui.runs", { project }),
   runAction: (project: ProjectRef, run_id: string, action: "apply" | "discard" | "cancel", summary = "") => gui<GuiOperation>("gui.run.action", { project, run_id, action, summary }),

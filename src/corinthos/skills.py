@@ -2,6 +2,7 @@
 """Read project-local skill instructions without imposing a workflow on them."""
 
 import re
+from importlib.resources import files
 from pathlib import Path
 
 from corinthos.errors import IntegrityError
@@ -39,6 +40,28 @@ def show_skill(root, name) -> dict:
     if not isinstance(name, str) or _NAME.fullmatch(name) is None:
         raise IntegrityError("Select a valid project-local skill name.")
     path = Path(identity["root"]) / ".agents/skills" / name / "SKILL.md"
+    if identity.get("managed"):
+        local = Path(identity["root"]) / "agents/skills" / name / "SKILL.md"
+        if local.is_file():
+            content = _read(local)
+            return {
+                "name": name,
+                "description": _description(content),
+                "content": content,
+                "path": str(local),
+            }
+        resource = files("corinthos.resources").joinpath(
+            "blueprint/.agents/skills", name, "SKILL.md"
+        )
+        if not resource.is_file():
+            raise IntegrityError(f"Engine skill is unavailable: {name}.")
+        content = resource.read_text(encoding="utf-8")
+        return {
+            "name": name,
+            "description": _description(content),
+            "content": content,
+            "path": str(resource),
+        }
     if not path.is_file():
         raise IntegrityError(f"Project-local skill is unavailable: {name}.")
     content = _read(path)
@@ -53,6 +76,21 @@ def show_skill(root, name) -> dict:
 def list_skills(root) -> list[dict]:
     """List the current local library, including user-defined skills."""
     identity = open_project(root)
+    if identity.get("managed"):
+        directory = files("corinthos.resources").joinpath("blueprint/.agents/skills")
+        names = {entry.name for entry in directory.iterdir() if entry.is_dir()}
+        local = Path(identity["root"]) / "agents/skills"
+        plain_path(local)
+        if local.is_dir():
+            names.update(
+                entry.name
+                for entry in local.iterdir()
+                if entry.is_dir() and (entry / "SKILL.md").is_file()
+            )
+        return [
+            {"name": name, "description": show_skill(root, name)["description"]}
+            for name in sorted(names)
+        ]
     directory = Path(identity["root"]) / ".agents/skills"
     entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
     if len(entries) > 128:
@@ -83,7 +121,16 @@ def build_prompt(root, name, group=None, instruction="") -> str:
         path / "context" / filename
         for filename in ("PROJECT.md", "DECISIONS.md", "ARCHITECTURE.md", "CURRENT_STATE.md")
     )
-    inputs.append(path / "context_agents/corinthos/continuity.json")
+    if identity.get("managed"):
+        inputs.extend((path / "CLAUDE.md", path / "context/ANALYSIS.md"))
+    inputs.append(
+        path
+        / (
+            "agents/runtime/continuity.json"
+            if identity.get("managed")
+            else "context_agents/corinthos/continuity.json"
+        )
+    )
     if group is not None:
         task, _ = group_paths(path, group)
         sections.append(

@@ -37,12 +37,29 @@ _ID = re.compile(r"[a-f0-9]{32}")
 
 
 def _directory(root):
-    return Path(open_project(root)["root"]) / "context_agents/corinthos"
+    project = open_project(root)
+    return Path(project["root"]) / (
+        "agents/runtime" if project.get("managed") else "context_agents/corinthos"
+    )
+
+
+def _target(root, name):
+    from corinthos.projects import is_managed
+
+    root = Path(root)
+    if is_managed(root) and name.startswith("repo/"):
+        from corinthos.engine.store import EngineStore
+
+        repository = EngineStore(root).repository
+        if repository is None:
+            raise IntegrityError("Register a repository before applying source changes.")
+        return repository / name.removeprefix("repo/")
+    return root / name
 
 
 def _read_runs(root):
     project = open_project(root)
-    directory = Path(project["root"]) / "context_agents/corinthos"
+    directory = _directory(root)
     value = read_json(directory / "runs.json", {})
     if not isinstance(value, dict) or len(value) > 64:
         raise IntegrityError("Unsupported run index.")
@@ -245,7 +262,22 @@ def _claims(values):
             raise IntegrityError("Write scopes must be plain project-relative paths.")
         if (
             value.split("/")[0].casefold()
-            not in {"repo", "task", "task_agents", "context", "context_agents", ".agents"}
+            not in {
+                "repo",
+                "task",
+                "task_agents",
+                "context",
+                "context_agents",
+                ".agents",
+                "testing",
+                "agents",
+            }
+            or (
+                value.split("/")[0].casefold() == "agents"
+                and not (
+                    value.casefold() == "agents/work" or value.casefold().startswith("agents/work/")
+                )
+            )
             or (
                 value.casefold().startswith("context_agents/corinthos")
                 and value.casefold() != "context_agents/corinthos/continuity.json"
@@ -267,6 +299,36 @@ def _within(name, claims):
 def _files(root):
     result, size = {}, 0
     root = Path(root)
+    from corinthos.projects import is_managed
+
+    if is_managed(root):
+        from corinthos.engine.store import EngineStore
+
+        repository = EngineStore(root).repository
+        if repository:
+            if root.is_relative_to(repository) or repository.is_relative_to(root):
+                raise IntegrityError(
+                    "The external repository and managed project must be separate directories."
+                )
+            result.update({"repo/" + name: digest for name, digest in _files(repository).items()})
+        for directory in ("context", "testing", "agents/work"):
+            path = root / directory
+            plain_path(path)
+            if path.is_dir():
+                result.update(
+                    {directory + "/" + name: digest for name, digest in _files(path).items()}
+                )
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            path = root / name
+            plain_path(path, file=True)
+            if path.is_file():
+                result[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        if (
+            len(result) > 10000
+            or sum(_target(root, name).stat().st_size for name in result) > 128 * 1024 * 1024
+        ):
+            raise IntegrityError("Isolated workspace exceeds 10000 files or 128 MiB.")
+        return result
     for parent, directories, names in os.walk(root):
         relative = Path(parent).relative_to(root)
         directories[:] = [
@@ -302,8 +364,17 @@ def _files(root):
 
 
 def _snapshot(root, destination):
-    repo = root / "repo"
-    git = repo / ".git"
+    from corinthos.projects import is_managed
+
+    managed_project = is_managed(root)
+    if managed_project:
+        from corinthos.engine.store import EngineStore
+
+        repo = EngineStore(root).repository
+        _files(root)
+    else:
+        repo = root / "repo"
+    git = repo / ".git" if repo else destination / "missing-repository"
     if git.exists():
 
         def call(*args):
@@ -346,11 +417,15 @@ def _snapshot(root, destination):
     for name in _files(root):
         if git.exists() and name.startswith("repo/"):
             continue
-        source, target = root / name, destination / name
+        source, target = _target(root, name), destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     for name in ("repo", "context", "task", "task_agents", "context_agents", ".agents/skills"):
         (destination / name).mkdir(parents=True, exist_ok=True)
+    if managed_project:
+        from corinthos.workspace import initialize
+
+        initialize(destination)
     identity = open_project(root)
     atomic_json(
         destination / "context_agents/corinthos/state.json", {**identity, "root": str(destination)}
@@ -374,6 +449,15 @@ def start(
     root = Path(project["root"])
     command = validate_command(command if command is not None else command_for(provider))
     claims = _claims([] if claims is None else claims)
+    if project.get("managed"):
+        if group is not None:
+            raise IntegrityError("Use the engine's group identifier for managed task execution.")
+        if any(
+            not _within(scope, ["repo", "context", "testing", "agents/work"]) for scope in claims
+        ):
+            raise IntegrityError(
+                "Managed work can claim source, fixed context, testing or agents/work only."
+            )
     if type(timeout) not in {int, float} or not 1 <= timeout <= 86400:
         raise IntegrityError("Timeout must be between 1 and 86400 seconds.")
     prompt = (
@@ -481,6 +565,17 @@ def integrate(root, run_id):
             name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
         ]
         for name in changed:
+            if open_project(root).get("managed") and name.startswith("context/"):
+                from corinthos.projects import CONTEXT_FILES
+
+                if (
+                    len(Path(name).parts) != 2
+                    or Path(name).name not in CONTEXT_FILES
+                    or name not in after
+                ):
+                    raise ConflictError(
+                        "Managed context membership is fixed; put other artifacts under agents/work."
+                    )
             if not _within(name, run["claims"]):
                 raise ConflictError(
                     "Provider changed a path outside its declared write scopes; outputs remain isolated."
@@ -492,7 +587,7 @@ def integrate(root, run_id):
                 for other in runs.values()
             ):
                 raise ConflictError("An active run owns an integration destination.")
-            destination = root / name
+            destination = _target(root, name)
             plain_path(destination, file=True)
             actual = (
                 hashlib.sha256(destination.read_bytes()).hexdigest()
@@ -505,7 +600,7 @@ def integrate(root, run_id):
                 )
         # All targets are checked before mutation; an I/O failure is reported with outputs retained.
         for name in changed:
-            destination = root / name
+            destination = _target(root, name)
             if name in after:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(workspace / name, destination)

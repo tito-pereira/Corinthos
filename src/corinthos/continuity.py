@@ -12,7 +12,10 @@ FIELDS = ("completed", "pending", "blockers", "verification", "resume")
 
 
 def directory(root):
-    return Path(open_project(root)["root"]) / "context_agents/corinthos"
+    project = open_project(root)
+    return Path(project["root"]) / (
+        "agents/runtime" if project.get("managed") else "context_agents/corinthos"
+    )
 
 
 def show(root):
@@ -57,13 +60,22 @@ def consolidate(root, summary):
 
 def cleanup(root, kind, *, summary, group=None, resolved_decisions=False):
     """Save knowledge first; no target is removed when validation/consolidation fails."""
-    root = Path(open_project(root)["root"])
+    project = open_project(root)
+    root = Path(project["root"])
     if kind not in {"reports", "group", "planning"}:
         raise IntegrityError("Select reports, group or planning cleanup.")
     from corinthos.runtime import list_runs
 
     if any(run["status"] in {"STARTING", "RUNNING"} for run in list_runs(root)):
         raise ConflictError("Stop project workers before cleanup.")
+    if project.get("managed"):
+        consolidate(root, summary)
+        return {
+            "kind": kind,
+            "removed": [],
+            "retained": True,
+            "message": "Managed SQLite histories and fixed context documents were retained.",
+        }
     if kind in {"reports", "group"}:
         task, auxiliary = group_paths(root, group)
         targets = (

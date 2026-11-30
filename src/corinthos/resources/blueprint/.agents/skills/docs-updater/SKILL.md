@@ -1,6 +1,7 @@
 ---
 name: docs-updater
 description: Update durable project documentation using accepted source and implementation evidence.
+Model Potency: Medium
 ---
 
 # Docs Updater

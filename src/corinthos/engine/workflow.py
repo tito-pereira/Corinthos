@@ -20,6 +20,7 @@ from corinthos.engine.provider import CommandProvider, validate_response
 from corinthos.engine.store import EngineStore, now
 from corinthos.engine.telemetry import Telemetry
 from corinthos.filesystem import file_lock, plain_path
+from corinthos.model_potency import model_selection
 
 _MODEL_STAGES = {
     "create-steps-list",
@@ -30,6 +31,8 @@ _MODEL_STAGES = {
     "code-updater",
     "docs-updater",
     "codemaster",
+    "analyze-project",
+    "add-group",
 }
 _REQUIRED = {"ponytail.load", "graph.ensure", "graph.query"}
 _REPORT_KINDS = {
@@ -78,12 +81,31 @@ class CoreEngine:
         return self.telemetry.report(run_id, project_id=self.store.project_id, budget=budget)
 
     def _graph(self, worktree, run_id=None):
+        self._validate_source(worktree)
         return GraphService(
             self.store.project_id,
             worktree,
-            self.store.base / "graphs",
+            self.store.cache,
             cancel_event=_Cancellation(self, run_id) if run_id else None,
         )
+
+    def _validate_source(self, worktree):
+        if self.store.managed:
+            from corinthos.projects import read_project, validate_source
+
+            validate_source(worktree, read_project(self.store.root)["catalog_home"])
+
+    def _validate_repository(self, payload):
+        if self.store.managed:
+            current = EngineStore(self.store.root)
+            repository = payload.get("repository")
+            if (
+                not isinstance(repository, str)
+                or not repository
+                or Path(repository).resolve() != current.source_root.resolve()
+                or current.project_id != self.store.project_id
+            ):
+                raise ToolingError("Repository registration changed; prepare a new bound request.")
 
     def _profile(self, stage):
         if stage not in self.stages:
@@ -97,7 +119,12 @@ class CoreEngine:
         return profile
 
     def _skill(self, stage, required):
-        local = self.store.root / ".agents/skills" / stage / "SKILL.md"
+        local = (
+            self.store.root
+            / ("agents/skills" if self.store.managed else ".agents/skills")
+            / stage
+            / "SKILL.md"
+        )
         if local.exists():
             plain_path(local, file=True)
             text = local.read_text(encoding="utf-8")
@@ -111,7 +138,9 @@ class CoreEngine:
             )
         return text
 
-    def context(self, stage, *, group_id=None, task_id=None, attempt_id=None, context=None):
+    def context(
+        self, stage, *, group_id=None, task_id=None, attempt_id=None, context=None, candidate=None
+    ):
         if context is None:
             with file_lock(self.store.base / "run.lock", blocking=False):
                 manual = ExecutionContext(self.store.project_id, new_id(), str(self.store.root))
@@ -123,6 +152,7 @@ class CoreEngine:
                         task_id=task_id,
                         attempt_id=attempt_id,
                         context=manual,
+                        candidate=candidate,
                     )
                 except BaseException:
                     self.store.finish_run(manual.run_id, "failed")
@@ -151,13 +181,32 @@ class CoreEngine:
                 attempt = attempts[-1] if attempts else self.store.attempt(task_id)
         elif attempt_id:
             raise ValueError("An attempt requires its task binding.")
-        default_source = self.store.root / "repo"
+        default_source = self.store.source_root
         worktree = (
             Path(group["worktree"])
             if group
             else (default_source if default_source.is_dir() else self.store.root)
         )
+        if candidate is not None:
+            if stage != "codemaster" or not self.store.managed:
+                raise ValueError("Only codemaster can assess a registered integration candidate.")
+            with self.store.connect() as db:
+                row = db.execute(
+                    "SELECT worktree,group_id,status FROM engine_integrations WHERE id=?",
+                    (candidate,),
+                ).fetchone()
+            if not row or row["group_id"] != group_id or row["status"] != "validating":
+                raise ValueError(
+                    "Integration candidate is unavailable or belongs to another group."
+                )
+            worktree = Path(row["worktree"])
+            if (
+                not worktree.is_relative_to(self.store.root / "agents/integration")
+                or not worktree.is_dir()
+            ):
+                raise ValueError("Integration candidate has an invalid managed worktree.")
         plain_path(worktree)
+        self._validate_source(worktree)
         context = replace(
             context,
             group_id=group_id,
@@ -189,7 +238,11 @@ class CoreEngine:
                 with self.telemetry.operation(operation, "graph.query"):
                     graph = service.query(question[:8000])
                 actions["graph.query"] = graph["receipt"]
-            if stage in _MODEL_STAGES or stage == "validate-feature":
+            if (
+                stage in _MODEL_STAGES
+                or profile.get("model_potency")
+                or stage == "validate-feature"
+            ):
                 instructions += "\n\n" + self._skill(stage, required)
             instructions += (
                 "\n\nReturn one JSON object with status (success, changes-needed or blocked), "
@@ -211,7 +264,13 @@ class CoreEngine:
         for receipt in actions.values():
             receipt["binding"] = binding
         project_documents = {}
-        for name in ("PROJECT.md", "ARCHITECTURE.md", "CURRENT_STATE.md"):
+        for name in (
+            "PROJECT.md",
+            "DECISIONS.md",
+            "ARCHITECTURE.md",
+            "CURRENT_STATE.md",
+            "ANALYSIS.md",
+        ):
             path = self.store.root / "context" / name
             if path.is_file():
                 plain_path(path, file=True)
@@ -244,9 +303,28 @@ class CoreEngine:
             "action_receipts": actions,
             "execution": context.metadata(),
             "project_documents": project_documents,
+            "decisions": self.store.list("decision")[:100],
             "task_history": history,
             "history_truncated": bool(task and len(history) < len(self.store.attempts(task_id))),
         }
+        payload.update(
+            model_selection(
+                self.store.root,
+                stage,
+                profile,
+                getattr(self, "_provider_name", "command"),
+                self._skill(stage, set(profile["required_actions"])),
+            )
+        )
+        payload["repository"] = str(self.store.source_root)
+        payload["project_instructions"] = {}
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            path = self.store.root / name
+            plain_path(path, file=True)
+            if path.is_file():
+                if path.stat().st_size > 65_536:
+                    raise ValueError("Compact project instructions before dispatch.")
+                payload["project_instructions"][name] = path.read_text(encoding="utf-8")
         if stage == "create-steps-list":
             idea = self.store.get("idea", group["idea_id"])
             existing = self.store.list("task", group_id=group_id)
@@ -299,6 +377,8 @@ class CoreEngine:
         return dict(row)
 
     def _validate_request(self, payload):
+        self._validate_repository(payload)
+        self._validate_source(payload["worktree"])
         required = set(self._profile(payload["stage"])["required_actions"])
         receipts = payload["action_receipts"]
         if set(receipts) != required or payload["project_id"] != self.store.project_id:
@@ -374,6 +454,7 @@ class CoreEngine:
             return response
         if row["status"] not in {"prepared", "dispatched"}:
             raise ValueError("This request cannot accept a result.")
+        self._validate_repository(json.loads(row["payload"]))
         proposals = []
         if row["stage"] == "create-steps-list" and "tasks" in response:
             proposals = response["tasks"]
@@ -494,9 +575,18 @@ class CoreEngine:
         )
         if Path(prepared["worktree"]) != Path(group["worktree"]):
             raise ToolingError("Group worktree changed during execution; prepare a new run.")
+        return self._dispatch(prepared, context, provider)
+
+    def _dispatch(self, prepared, context, provider):
+        stage = prepared["stage"]
         self._validate_request(prepared)
         worker = replace(
-            context, task_id=task["id"], attempt_id=state["attempt_id"], agent_run_id=new_id()
+            context,
+            group_id=(prepared.get("group") or {}).get("id"),
+            task_id=(prepared.get("task") or {}).get("id"),
+            attempt_id=(prepared.get("attempt") or {}).get("id"),
+            worktree=prepared["worktree"],
+            agent_run_id=new_id(),
         )
         with self.telemetry.operation(worker, "provider", name=stage) as operation:
             prepared["execution"] = operation.metadata()
@@ -555,7 +645,9 @@ class CoreEngine:
         return response
 
     def _cancelled(self, run_id):
-        return self.store.run(run_id)["status"] == "cancel-requested"
+        return self.store.run(run_id)["status"] == "cancel-requested" or bool(
+            getattr(self, "_external_cancelled", lambda: False)()
+        )
 
     def cancel(self, run_id):
         with self.store.connect() as db:
@@ -584,6 +676,13 @@ class CoreEngine:
 
     def _group_graph(self, group, context, provider, max_attempts, checkpoint):
         tasks = self.store.list("task", group_id=group["id"])
+        if not tasks:
+            request = self.context("create-steps-list", group_id=group["id"], context=context)
+            response = self._dispatch(request, context, provider)
+            tasks = self.store.list("task", group_id=group["id"])
+            if response["status"] != "success" or not tasks:
+                self.store.update("group", group["id"], status="blocked")
+                return {"group_id": group["id"], "status": "blocked"}
 
         def prepare(state):
             if self._cancelled(context.run_id):
@@ -688,19 +787,39 @@ class CoreEngine:
         self.store.update("group", group["id"], status="ready" if status == "success" else status)
         return {"group_id": group["id"], "status": status}
 
-    def run_groups(self, group_ids, command, max_attempts=3, timeout=3600):
+    def run_groups(
+        self,
+        group_ids,
+        command,
+        max_attempts=3,
+        timeout=3600,
+        *,
+        provider_name="command",
+        cancelled=lambda: False,
+        on_started=None,
+    ):
         if not group_ids or len(group_ids) != len(set(group_ids)) or not 1 <= max_attempts <= 100:
             raise ValueError("Select distinct groups and a positive bounded attempt limit.")
         groups = [self.store.get("group", group_id) for group_id in group_ids]
         context = ExecutionContext(self.store.project_id, new_id(), str(self.store.root))
-        provider = CommandProvider(command, timeout=timeout)
+        provider = CommandProvider(command, timeout=timeout, name=provider_name)
+        self._provider_name = provider_name
+        self._external_cancelled = cancelled
         self.store.new_run(context)
+        if on_started is not None:
+            on_started(context.run_id)
         owns_run = False
         try:
             with file_lock(self.store.base / "run.lock", blocking=False) as ownership:
                 owns_run = True
                 self._owner_fd = ownership.fileno()
                 groups = [self.store.get("group", identifier) for identifier in group_ids]
+                if self.store.managed:
+                    from corinthos.engine.integration import IntegrationQueue
+
+                    IntegrationQueue(
+                        self.store.root, cancelled=cancelled, timeout=timeout
+                    ).preflight(group_ids)
                 roots = [Path(group["worktree"]).resolve() for group in groups]
                 if any(
                     left.is_relative_to(right) or right.is_relative_to(left)

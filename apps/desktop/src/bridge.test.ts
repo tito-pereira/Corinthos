@@ -30,6 +30,19 @@ describe("current GUI contracts", () => {
     await bridge.updateFinish("a".repeat(32));
     expect(invoke).toHaveBeenLastCalledWith("finish_update", {operationId: "a".repeat(32)});
   });
+  it("passes managed import descriptions, recovery identity and selected groups", async () => {
+    invoke.mockResolvedValue({ok:true,value:{}});
+    await bridge.createProject("name","description");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.create",params:{name:"name",description:"description"}});
+    await bridge.importProject("C:/source","Owner purpose","local");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.import",params:{path:"C:/source",description:"Owner purpose",provider:"local"}});
+    await bridge.retryImport(project,"local");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.import",params:{path:project.root,project,action:"retry",provider:"local"}});
+    await bridge.discardImport(project);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.import",params:{path:project.root,project,action:"discard"}});
+    await bridge.execute(project,"local",["group-b"]);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"local",group_ids:["group-b"]}});
+  });
 });
 
 describe("read-only core reports", () => {

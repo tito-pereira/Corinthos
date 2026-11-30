@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 #Requires -Version 5.1
 [CmdletBinding()]
-param()
+param([ValidateSet('User', 'Machine')][string] $Scope)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -12,9 +12,14 @@ $ErrorActionPreference = 'Stop'
 
 $script:InstallPercent = 0
 $mutex = $key = $work = $null
-Show-InstallProgress 0 'Checking Windows and current user setup'
+Show-InstallProgress 0 'Checking Windows and installation scope'
 try {
-    $paths = Get-CorinthosPaths
+    $Scope = Select-CorinthosScope $Scope
+    Assert-CorinthosScope $Scope
+    $paths = Get-CorinthosPaths -Scope $Scope
+    if ([IO.File]::Exists((Join-Path $paths.Programs 'installation.json'))) {
+        throw 'An older flat Corinthos installation exists. It was preserved; uninstall its application before installing the new engine layout.'
+    }
     $compiler = Get-LauncherCompiler
     $source = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
     Assert-PlainPath $source
@@ -24,17 +29,18 @@ try {
         }
     }
     $mutex = Enter-CorinthosSetup
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-    if ($null -eq $key) { throw 'The current user Environment registry key is unavailable.' }
+    $key = Get-CorinthosEnvironmentKey $Scope
+    if ($null -eq $key) { throw 'The selected Environment registry key is unavailable.' }
     [void] (Get-UserPath $key)
     Restore-PreviousInstall $paths $key
     Clear-AbandonedInstallStages $paths
     [void] [IO.Directory]::CreateDirectory($paths.Cache)
     [void] [IO.Directory]::CreateDirectory($paths.Programs)
+    Initialize-CorinthosRuntimeLock $paths
     $work = Join-Path $paths.Programs ('.Corinthos-stage-' + [guid]::NewGuid().ToString('N'))
     [void] [IO.Directory]::CreateDirectory($work)
     [IO.File]::WriteAllText((Join-Path $work 'corinthos-stage.marker'), 'corinthos-core-stage-v1')
-    Show-InstallProgress 10 'Prepared per-user installation and cache'
+    Show-InstallProgress 10 "Prepared $Scope installation and private user cache"
 
     $tls = [Net.ServicePointManager]::SecurityProtocol
     try {
@@ -45,6 +51,7 @@ try {
     } finally { [Net.ServicePointManager]::SecurityProtocol = $tls }
     $version = Test-InstallCandidate $candidate
     Test-DesktopCandidate $candidate
+    Protect-CorinthosEngine $candidate $Scope
     Write-InstallManifest $candidate 'staged' $version $work
     Show-InstallProgress 82 'Verified staged application'
 

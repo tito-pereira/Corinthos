@@ -10,6 +10,18 @@ import pytest
 
 EXPORTER = Path(__file__).parents[1] / "tools/export_internal_engine.py"
 SKILLS = (
+    "analyze-project",
+    "get-ideas",
+    "get-groups",
+    "add-group",
+    "rmv-group",
+    "add-decision",
+    "rmv-decision",
+    "orchestrator",
+    "auto-code",
+    "clean-reports",
+    "create-project",
+    "import-project",
     "create-steps-list",
     "create-feature",
     "guide-feature",
@@ -33,6 +45,11 @@ def source_fixture(tmp_path):
         "process_control.py",
         "providers.py",
         "user_state.py",
+        "projects.py",
+        "project_cli.py",
+        "analysis.py",
+        "model_potency.py",
+        "testing.py",
         "resources/__init__.py",
         "engine/__init__.py",
         "engine/__main__.py",
@@ -40,6 +57,7 @@ def source_fixture(tmp_path):
         "engine/workflow.py",
         "engine/store.py",
         "engine/api.py",
+        "engine/integration.py",
         "engine/provider.py",
         "engine/execution_context.py",
         "engine/telemetry.py",
@@ -82,8 +100,11 @@ def source_fixture(tmp_path):
         path = resources / f"blueprint/.agents/skills/{name}/SKILL.md"
         path.parent.mkdir(parents=True)
         path.write_text("# " + name + "\n")
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        (resources / "blueprint" / name).write_text("High:\nMedium:\nLow:\n")
     (source / "docs").mkdir()
     (source / "docs/internal-engine.md").write_text("# Manual internal engine\n")
+    (source / "docs/managed-projects.md").write_text("# Managed projects\n")
     (source / "docs/third-party.md").write_text("# Required notices\nSee [license](../LICENSE).\n")
     (source / "LICENSE").write_text("MPL-2.0\n")
     for relative in (
@@ -116,6 +137,11 @@ def test_export_is_curated_and_preserves_guidance_and_notices(tmp_path):
     assert not (target / "src/corinthos/engine/__pycache__").exists()
     for name in SKILLS:
         assert (target / f".agents/skills/{name}/SKILL.md").is_file()
+    assert not (target / ".agents/skills/market-analysis").exists()
+    for name in ("projects.py", "project_cli.py", "analysis.py", "model_potency.py", "testing.py"):
+        assert (target / "src/corinthos" / name).is_file()
+    assert (target / "src/corinthos/engine/integration.py").is_file()
+    assert (target / "managed-projects.md").is_file()
     for path in target.rglob("*"):
         if path.is_file():
             assert b"private-token-that-must-not-travel" not in path.read_bytes()

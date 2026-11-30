@@ -21,7 +21,7 @@ function Assert-Smoke([bool] $Condition, [string] $Message) {
 function Invoke-TestInstall([string] $Script, [string] $ExpectedError = '') {
     $lines = [Collections.Generic.List[string]]::new()
     $failure = ''
-    try { & $Script 6>&1 | ForEach-Object {
+    try { & $Script -Scope User 6>&1 | ForEach-Object {
         $line = $_.ToString()
         $lines.Add($line)
         Write-Host $line

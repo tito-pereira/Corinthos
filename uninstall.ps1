@@ -1,20 +1,26 @@
 # SPDX-License-Identifier: MPL-2.0
 #Requires -Version 5.1
 [CmdletBinding()]
-param()
+param([ValidateSet('User', 'Machine')][string] $Scope)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'platform\windows\common.ps1')
 
-$paths = Get-CorinthosPaths
+if (!$Scope -and [IO.File]::Exists((Join-Path $PSScriptRoot 'installation.json'))) {
+    $manifest = Read-InstallManifest $PSScriptRoot
+    $Scope = if ($manifest.PSObject.Properties.Name -contains 'scope') { $manifest.scope } else { 'User' }
+}
+$Scope = Select-CorinthosScope $Scope
+Assert-CorinthosScope $Scope
+$paths = Get-CorinthosPaths -Scope $Scope
 $mutex = Enter-CorinthosSetup
 $key = $null
 $location = Get-Location
 $workingDirectory = [Environment]::CurrentDirectory
 try {
-    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
-    if ($null -eq $key) { throw 'The current user Environment registry key is unavailable.' }
+    $key = Get-CorinthosEnvironmentKey $Scope
+    if ($null -eq $key) { throw 'The selected Environment registry key is unavailable.' }
     [void] (Get-UserPath $key)
     Restore-PreviousInstall $paths $key
     $originalPath = Get-UserPath $key

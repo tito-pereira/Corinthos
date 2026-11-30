@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import uuid
+from concurrent.futures import CancelledError
 from pathlib import Path
 
 from corinthos import providers, runtime, workspace
@@ -20,6 +21,14 @@ from corinthos.user_state import state_root
 _ID = re.compile(r"[a-f0-9]{32}")
 _CLAIMS = ["repo", "context", "task", "task_agents", "context_agents", ".agents"]
 _TERMINAL = {"SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"}
+
+
+def _claims_for(root):
+    return (
+        ["repo", "context", "testing", "agents/work"]
+        if workspace.open_project(root).get("managed")
+        else _CLAIMS
+    )
 
 
 class Cancelled(Exception):
@@ -103,6 +112,20 @@ def projects_base():
 
 def project_ref(root):
     identity = workspace.open_project(root)
+    if identity.get("managed"):
+        if identity.get("status") == "importing":
+            try:
+                with file_lock(
+                    Path(identity["root"]) / "agents/state/project.lock", blocking=False
+                ):
+                    identity = {
+                        **identity,
+                        "status": "failed",
+                        "import_error": "The previous import was interrupted. Retry to recover its retained state.",
+                    }
+            except ConflictError:
+                pass
+        return {**identity, "import_source": None}
     value = read_json(Path(identity["root"]) / "context_agents/corinthos/state.json")
     name = _text(value.get("name", Path(identity["root"]).name), "Project name", 320)
     description = _text(value.get("description", ""), "Project description", 4000, empty=True)
@@ -134,7 +157,7 @@ def projects():
     for row in projects_list()["projects"]:
         try:
             entries.append({**project_ref(row["root"]), "available": True})
-        except (KeyError, OSError, IntegrityError, ConflictError):
+        except (KeyError, OSError, ValueError, IntegrityError, ConflictError):
             entries.append(
                 {
                     "root": str(row.get("root", ""))[:4096],
@@ -144,7 +167,9 @@ def projects():
             )
         if len(entries) >= 10:
             break
-    result = {"projects": entries, "base": str(projects_base())}
+    from corinthos.projects import ProjectCatalog
+
+    result = {"projects": entries, "base": str(ProjectCatalog().directory)}
     while len(json.dumps(result).encode()) > 48000 and entries:
         entries.pop()
     return result
@@ -193,7 +218,7 @@ def _view_op(value):
     }
     run = value.get("run")
     result["run"] = (
-        {key: run[key] for key in ("run_id", "project_id") if key in run} if run else None
+        {key: run[key] for key in ("run_id", "project_id", "engine") if key in run} if run else None
     )
     result["result"] = {
         key: item for key, item in value.get("result", {}).items() if key not in {"project", "run"}
@@ -233,6 +258,12 @@ def _start(kind, payload, *, project=None):
                 and item.get("project", {}).get("project_id") == project["project_id"]
                 and item["status"] in runtime.ACTIVE
             ):
+                if set(item.get("payload", {}).get("group_ids") or []) != set(
+                    payload.get("group_ids") or []
+                ):
+                    raise ConflictError(
+                        "A different selected-group run is active; wait or cancel it before starting another."
+                    )
                 return _view_op(item)
         if len(paths) >= 128:
             for path in paths:
@@ -358,14 +389,10 @@ def operation_cancel(operation_id):
     return _view_op(value)
 
 
-def create(name, description, provider):
+def create(name, description, provider=None, repository=None):
     name = _name(name)
     description = _text(description, "Project description", 4000, empty=True)
-    providers.command_for(provider)
-    target = projects_base() / name
-    if os.path.lexists(target):
-        raise ConflictError("That project destination already exists; choose another name.")
-    return _start("create", {"name": name, "description": description, "provider": provider})
+    return _start("create", {"name": name, "description": description, "repository": repository})
 
 
 def _containing(path):
@@ -373,6 +400,10 @@ def _containing(path):
     if not path.is_dir():
         raise IntegrityError("Select an existing project directory.")
     for candidate in (path, *list(path.parents)[:24]):
+        from corinthos.projects import is_managed
+
+        if is_managed(candidate):
+            return project_ref(candidate)
         marker = candidate / "context_agents/corinthos/state.json"
         if marker.exists():
             if (candidate / "context_agents/corinthos/gui-owner.json").exists():
@@ -383,6 +414,17 @@ def _containing(path):
         if all((candidate / name).is_dir() for name in ("repo", "context", "task")):
             workspace.initialize(candidate)
             return project_ref(candidate)
+    from corinthos.projects import ProjectCatalog
+
+    candidates = [
+        project
+        for project in ProjectCatalog().list()
+        if project.get("repository")
+        and (Path(project["repository"]) == path or Path(project["repository"]) in path.parents)
+    ]
+    if candidates:
+        selected = max(candidates, key=lambda project: len(Path(project["repository"]).parts))
+        return project_ref(selected["root"])
     return None
 
 
@@ -395,20 +437,35 @@ def open_selected(path):
     return _remember(project)
 
 
-def import_selected(path):
-    project = _containing(path)
-    if project is not None:
-        return {"project": _remember(project)}
-    source = workspace._root(path)
-    if (source / "context_agents/corinthos").exists():
-        raise ConflictError("Orphan runtime state cannot be imported into a different identity.")
+def import_selected(path, description="", provider=None, action=None, project=None):
+    description = _text(description, "Project description", 4000, empty=True)
+    if action is not None:
+        if action not in {"retry", "discard"}:
+            raise IntegrityError("Select Retry or Discard for an incomplete import.")
+        selected = _project(project)
+        if not selected.get("managed") or selected["root"] != str(workspace._root(path)):
+            raise ConflictError("Import recovery belongs to another project.")
+        return {
+            "operation": _start(
+                "import", {"action": action, "provider": provider}, project=selected
+            )
+        }
+    selected = _containing(path)
+    if selected is not None:
+        if not selected.get("managed") or Path(path).is_relative_to(Path(selected["root"])):
+            return {"project": _remember(selected)}
+        source = Path(selected["repository"])
+    else:
+        source = workspace._root(path)
     workspace._legacy(source)
-    name = _name(source.name)
-    if os.path.lexists(projects_base() / name):
-        raise ConflictError(
-            "The imported workspace destination already exists; resume it or rename the source folder."
+    name = _name(selected["name"] if selected else source.name)
+    return {
+        "operation": _start(
+            "import",
+            {"source": str(source), "name": name, "description": description, "provider": provider},
+            project=selected,
         )
-    return {"operation": _start("import", {"source": str(source), "name": name})}
+    }
 
 
 def _check_cancel(identity):
@@ -568,45 +625,66 @@ def _copy_source(source, stage):
 
 
 def _creation_work(identity, op):
+    from corinthos.analysis import analyze_project
+    from corinthos.projects import ProjectCatalog
+    from corinthos.user_state import update_state
+
     payload = op["payload"]
-    stage = _stage(identity)
     _check_cancel(identity)
-    if op["kind"] == "import":
-        _change_op(identity, phase="Copying source")
-        _copy_source(Path(payload["source"]), stage)
-        workspace.initialize(stage)
-        _metadata(
-            stage,
-            payload["name"],
-            "Imported independent working copy; original source and Git history remain unchanged.",
-            payload["source"],
-        )
+    selected = _project(op["project"]) if op.get("project") else None
+    catalog = ProjectCatalog(selected["catalog_home"] if selected else None)
+    action = payload.get("action")
+    if action == "discard":
+        result = catalog.discard_import(selected["project_id"])
+
+        def forget(value):
+            value["projects"] = [
+                row
+                for row in value.get("projects", [])
+                if row.get("project_id") != selected["project_id"]
+            ]
+            return value
+
+        update_state("recent-projects.json", {"version": 1, "projects": []}, forget)
+        return {
+            "project": None,
+            "message": "Incomplete import discarded; external source preserved.",
+            **result,
+        }
+    if op["kind"] == "create":
+        _change_op(identity, phase="Creating project")
+        value = catalog.create(payload["name"], payload["description"], payload.get("repository"))
     else:
-        _change_op(identity, phase="Running create-project")
-        run = runtime.start(
-            stage,
-            "create-project",
-            provider=payload["provider"],
-            claims=_CLAIMS,
-            instruction=f"Initialize this project using the selected create-project skill. Project name: {payload['name']}\nProject description: {payload['description']}\nThe existing blueprint is bootstrap only; preserve it and write the requested normal project context.",
+
+        def analyzer(project):
+            _change_op(identity, project=project_ref(project["root"]), phase="Analyzing project")
+            return analyze_project(
+                project,
+                payload.get("provider"),
+                cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
+            )
+
+        _change_op(identity, phase="Importing project")
+        value = (
+            catalog.retry_import(selected["project_id"], analyzer)
+            if action == "retry"
+            else catalog.import_project(
+                payload["source"], payload["name"], payload.get("description", ""), analyzer
+            )
         )
-        run = _wait_run(identity, stage, run["run_id"])
-        _change_op(identity, output=run.get("output_tail", "")[-4096:])
-        runtime.integrate(stage, run["run_id"])
-        runtime.discard(
-            stage,
-            run["run_id"],
-            summary="Create-project skill completed and its changes were integrated before publication.",
-        )
-        _metadata(stage, payload["name"], payload["description"])
+    project = _remember(project_ref(value["root"]))
+    _change_op(identity, project=project)
     _check_cancel(identity)
-    workspace.open_project(stage)
-    project = _publish(identity, stage, payload["name"])
+    if value.get("import_error"):
+        raise ConflictError(
+            value["import_error"] + " The incomplete import was retained for Retry or Discard."
+        )
+    _check_cancel(identity)
     return {
         "project": project,
         "message": "Project created."
         if op["kind"] == "create"
-        else "Imported an independent working copy. Future work changes this copy; the original source and Git metadata remain untouched.",
+        else "Project imported; its external repository remains at the selected path.",
     }
 
 
@@ -792,7 +870,7 @@ def _conversation_work(identity, op):
         "conversation",
         provider=op["payload"]["provider"],
         prepared_prompt=prompt,
-        claims=_CLAIMS if value["kind"] == "project" else [],
+        claims=_claims_for(value["root"]) if value["kind"] == "project" else [],
     )
     _update_message(value["conversation_id"], identity, run_id=run["run_id"], status="RUNNING")
     try:
@@ -820,24 +898,67 @@ def _conversation_work(identity, op):
     }
 
 
-def summary(project, kind):
+def summary(project, kind, cursor=0):
     from corinthos.gui_content import summary as read_summary
 
-    return read_summary(_project(project)["root"], kind)
+    return read_summary(_project(project)["root"], kind, cursor)
 
 
-def execute_tasks(project, provider):
+def execute_tasks(project, provider, group_ids=None):
     from corinthos.gui_content import pending_groups
 
     project = _project(project)
-    if not pending_groups(project["root"]):
-        return {"empty": True, "message": "No Tasks Yet"}
+    groups = pending_groups(project["root"])
+    if not groups:
+        return {
+            "empty": True,
+            "message": "Nothing Yet" if project.get("managed") else "No Tasks Yet",
+        }
+    if project.get("managed"):
+        if (
+            not isinstance(group_ids, list)
+            or not group_ids
+            or any(not isinstance(identity, str) for identity in group_ids)
+            or len(group_ids) != len(set(group_ids))
+        ):
+            raise ValueError("Select one or more distinct implementation groups.")
+        available = {row["id"] for row in groups}
+        if any(identity not in available for identity in group_ids):
+            raise ValueError("Selected implementation group is unavailable in this project.")
+    elif group_ids is not None:
+        available = {str(row["group"]) for row in groups}
+        if (
+            not isinstance(group_ids, list)
+            or not group_ids
+            or any(
+                not isinstance(identity, str) or identity not in available for identity in group_ids
+            )
+        ):
+            raise ValueError("Selected implementation group is unavailable in this project.")
     providers.command_for(provider)
-    return {"empty": False, "operation": _start("execute", {"provider": provider}, project=project)}
+    return {
+        "empty": False,
+        "operation": _start(
+            "execute", {"provider": provider, "group_ids": group_ids}, project=project
+        ),
+    }
 
 
 def run_action(project, run_id, action, summary=""):
     project = _project(project)
+    if project.get("managed"):
+        from corinthos.engine.store import EngineStore
+
+        with EngineStore(project["root"]).connect() as db:
+            engine = db.execute("SELECT id FROM engine_runs WHERE id=?", (run_id,)).fetchone()
+        if engine:
+            if action != "cancel":
+                raise IntegrityError(
+                    "Codemaster owns integration; engine histories remain retained."
+                )
+            return _start(
+                "action", {"run_id": run_id, "action": action, "engine": True}, project=project
+            )
     if action not in {"apply", "discard", "cancel"}:
         raise IntegrityError("Select Apply Changes, Discard or Cancel.")
     if action == "discard":
@@ -855,6 +976,39 @@ def run_action(project, run_id, action, summary=""):
 
 def run_get(project, run_id):
     project = _project(project)
+    if project.get("managed"):
+        from corinthos.engine.store import EngineStore
+
+        store = EngineStore(project["root"])
+        with store.connect() as db:
+            engine = db.execute("SELECT * FROM engine_runs WHERE id=?", (run_id,)).fetchone()
+            has_candidates = db.execute(
+                "SELECT name FROM sqlite_master WHERE name='engine_integrations'"
+            ).fetchone()
+            candidates = (
+                db.execute(
+                    "SELECT status FROM engine_integrations WHERE run_id=?", (run_id,)
+                ).fetchall()
+                if has_candidates
+                else []
+            )
+        if engine:
+            status = {
+                "running": "RUNNING",
+                "cancel-requested": "RUNNING",
+                "success": "SUCCEEDED",
+                "cancelled": "CANCELLED",
+                "interrupted": "INTERRUPTED",
+            }.get(engine["status"], "FAILED")
+            return {
+                "run_id": run_id,
+                "engine": True,
+                "status": status,
+                "integrated": bool(candidates)
+                and all(row["status"] == "integrated" for row in candidates),
+                "output_tail": "Inspect the retained engine report for selected-group results.",
+                "error": None,
+            }
     value = runtime.get(project["root"], run_id, blocking=False)
     return {
         key: value.get(key) for key in ("run_id", "status", "integrated", "error", "output_tail")
@@ -863,13 +1017,23 @@ def run_get(project, run_id):
 
 def runs(project):
     project = _project(project)
-    return {
-        "runs": [
-            {key: value.get(key) for key in ("run_id", "skill", "status", "integrated", "error")}
-            for value in runtime.list_runs(project["root"], blocking=False)
-            if value["skill"] in {"conversation", "orchestrator"}
-        ]
-    }
+    rows = [
+        {key: value.get(key) for key in ("run_id", "skill", "status", "integrated", "error")}
+        for value in runtime.list_runs(project["root"], blocking=False)
+        if value["skill"] in {"conversation", "orchestrator"}
+    ]
+    if project.get("managed"):
+        from corinthos.engine.store import EngineStore
+
+        with EngineStore(project["root"]).connect() as db:
+            identities = [
+                row[0]
+                for row in db.execute("SELECT id FROM engine_runs ORDER BY rowid DESC LIMIT 25")
+            ]
+        rows.extend(
+            {**run_get(project, identity), "skill": "codemaster"} for identity in identities
+        )
+    return {"runs": rows}
 
 
 def _forget_conversation_run(project, run_id):
@@ -891,6 +1055,40 @@ def _task_work(identity, op):
     from corinthos.gui_content import pending_groups
 
     project = _project(op["project"])
+    if project.get("managed"):
+        from corinthos.engine import api
+
+        def started(run_id):
+            _change_op(
+                identity,
+                phase="Executing selected groups",
+                engine_run_id=run_id,
+                run={
+                    "root": project["root"],
+                    "project_id": project["project_id"],
+                    "run_id": run_id,
+                    "engine": True,
+                },
+            )
+
+        result = api.execute(
+            project["root"],
+            op["payload"]["group_ids"],
+            op["payload"]["provider"],
+            on_started=started,
+            cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
+        )
+        _check_cancel(identity)
+        if result["status"] != "success":
+            raise ConflictError(
+                "Codemaster stopped before completing integration; retained engine reports describe the result."
+            )
+        return {
+            "engine": True,
+            "engine_run_id": result.get("run_id"),
+            "message": "Selected groups completed through codemaster.",
+            "status": result["status"],
+        }
     if not pending_groups(project["root"]):
         return {"message": "No Tasks Yet"}
     existing = next(
@@ -906,7 +1104,12 @@ def _task_work(identity, op):
         "orchestrator",
         provider=op["payload"]["provider"],
         claims=_CLAIMS,
-        instruction="Execute or resume this project's pending implementation groups using its local orchestrator skill. Read README, context and supporting context_agents before project work.",
+        instruction="Execute or resume this project's selected implementation groups using its local orchestrator skill. Selected groups: "
+        + ", ".join(
+            op["payload"].get("group_ids")
+            or [str(row["group"]) for row in pending_groups(project["root"])]
+        )
+        + ". Do not execute unselected groups. Read README, context and supporting context_agents before project work.",
     )
     run = _wait_run(identity, project["root"], run["run_id"])
     return {
@@ -932,7 +1135,14 @@ def perform(identity):
             result = _task_work(identity, op)
         elif op["kind"] == "action":
             project, payload = _project(op["project"]), op["payload"]
-            if payload["action"] == "apply":
+            if payload.get("engine"):
+                from corinthos.engine import api
+
+                api.cancel(project["root"], payload["run_id"])
+                while run_get(project, payload["run_id"])["status"] == "RUNNING":
+                    time.sleep(0.1)
+                result = {"cancelled": payload["run_id"], "engine": True}
+            elif payload["action"] == "apply":
                 applied = runtime.integrate(project["root"], payload["run_id"])
                 result = {
                     "run_id": payload["run_id"],
@@ -960,17 +1170,17 @@ def perform(identity):
             phase="Complete",
         )
     except Exception as error:
-        status = "CANCELLED" if isinstance(error, Cancelled) else "FAILED"
+        status = "CANCELLED" if isinstance(error, (Cancelled, CancelledError)) else "FAILED"
         message = (
-            "Cancelled; no project was published."
-            if isinstance(error, Cancelled)
+            "Cancelled; any allocated project/import state was retained."
+            if isinstance(error, (Cancelled, CancelledError))
             else str(error)[:2048]
         )
         if op["kind"] == "conversation":
             _update_message(
                 op["payload"]["conversation_id"], identity, status=status, error=message
             )
-        if op["kind"] in {"create", "import"}:
+        if op["kind"] in {"create", "import"} and _read_op(identity).get("stage"):
             try:
                 _remove_stage(identity)
             except (IntegrityError, ConflictError, OSError) as cleanup:
