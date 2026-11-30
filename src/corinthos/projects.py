@@ -13,7 +13,7 @@ from uuid import UUID
 from corinthos.engine.execution_context import new_id
 from corinthos.engine.store import EngineStore, now
 from corinthos.filesystem import atomic_json, file_lock, plain_path, read_json
-from corinthos.user_state import state_root
+from corinthos.user_state import read_state, state_root
 
 CONTEXT_FILES = ("PROJECT.md", "DECISIONS.md", "ARCHITECTURE.md", "CURRENT_STATE.md", "ANALYSIS.md")
 _PROJECT_SCHEMA = """
@@ -35,6 +35,16 @@ High:
 Medium:
 Low:
 """
+
+
+def projects_list():
+    recent = read_state("recent-projects.json", {"version": 1, "projects": []}).get("projects", [])
+    known = {row.get("project_id") for row in recent if isinstance(row, dict)}
+    rows = [
+        *recent,
+        *(project for project in ProjectCatalog().list() if project["project_id"] not in known),
+    ]
+    return {"projects": rows[:64]}
 
 
 def _text(value, label, limit=16_384, *, empty=True):
@@ -383,19 +393,21 @@ class ProjectCatalog:
             self._recover_import(store)
             previous = _metadata(store)
             job = new_id()
-            _set_metadata(
-                store,
-                import_job_id=job,
-                import_stage="analysis",
-                import_error="",
-                import_previous_status=previous.get("status", "created"),
-                status="importing",
-                import_new="1" if newly_created else previous.get("import_new", "0"),
-            )
             with store.connect() as db:
                 db.execute(
                     "INSERT INTO project_import_jobs VALUES(?,?,?,?,NULL,NULL,NULL)",
                     (job, "running", "analysis", now()),
+                )
+                db.executemany(
+                    "INSERT OR REPLACE INTO engine_meta VALUES(?,?)",
+                    {
+                        "import_job_id": job,
+                        "import_stage": "analysis",
+                        "import_error": "",
+                        "import_previous_status": previous.get("status", "created"),
+                        "status": "importing",
+                        "import_new": "1" if newly_created else previous.get("import_new", "0"),
+                    }.items(),
                 )
             try:
                 if analyzer is None:
@@ -564,7 +576,7 @@ class ProjectCatalog:
                 raise ValueError("Only a newly created incomplete import may be discarded.")
             with store.connect() as db:
                 files = list(db.execute("SELECT path,sha256 FROM project_files"))
-                data_added = any(
+                data_added = bool(metadata.get("description")) or any(
                     db.execute(f"SELECT 1 FROM engine_{name} LIMIT 1").fetchone()
                     for name in (
                         "ideas",
@@ -623,6 +635,8 @@ class ProjectCatalog:
                 plain_path(path, file=True)
                 if data_added and path == store.base / "project.json":
                     continue
+                if metadata.get("description") and relative == "context/PROJECT.md":
+                    continue
                 if path.is_file() and _hash(path) == digest:
                     path.unlink()
             with self._connect() as db:
@@ -672,15 +686,39 @@ class ProjectCatalog:
         with file_lock(legacy.base / "run.lock", blocking=False):
             destination = self._root(legacy.project_id)
             if project is None:
-                if destination.exists():
-                    raise ValueError("Migration destination already exists and was preserved.")
-                project = self.create(
-                    root.name, repository=legacy.source_root, project_id=legacy.project_id
-                )
-                if project["project_id"] != legacy.project_id:
-                    raise ValueError(
-                        "Repository is already registered to another project identity."
+                repository = self._repository(legacy.source_root)
+                intent_path = self.home / "state/migrations" / (legacy.project_id + ".json")
+                intent = {
+                    "version": 1,
+                    "project_id": legacy.project_id,
+                    "source": str(root),
+                    "repository": repository,
+                    "destination": str(destination),
+                }
+                with file_lock(self.home / "state/catalog.lock"):
+                    if any(row["project_id"] == legacy.project_id for row in self._rows()):
+                        raise ValueError("Catalog changed during migration; retry.")
+                    matching = self._matching_repository(repository)
+                    if matching and matching["project_id"] != legacy.project_id:
+                        raise ValueError(
+                            "Repository is already registered to another project identity."
+                        )
+                    previous_intent = read_json(intent_path)
+                    if (
+                        destination.exists() or previous_intent is not None
+                    ) and previous_intent != intent:
+                        raise ValueError("Migration destination already exists and was preserved.")
+                    atomic_json(intent_path, intent)
+                    target = self._ensure(destination, legacy.project_id, root.name, "")
+                    _set_metadata(
+                        target, repository=repository, migrated_from=str(root), status="migrating"
                     )
+                    with self._connect() as db:
+                        db.execute(
+                            "INSERT INTO projects VALUES(?,?,?,?)",
+                            (legacy.project_id, str(destination), root.name, now()),
+                        )
+                project = self.get(legacy.project_id)
             target = EngineStore(project["root"])
             with file_lock(target.base / "run.lock", blocking=False):
                 _set_metadata(target, migrated_from=str(root), status="migrating")

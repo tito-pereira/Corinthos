@@ -140,7 +140,15 @@ class CoreEngine:
         return text
 
     def context(
-        self, stage, *, group_id=None, task_id=None, attempt_id=None, context=None, candidate=None
+        self,
+        stage,
+        *,
+        idea_id=None,
+        group_id=None,
+        task_id=None,
+        attempt_id=None,
+        context=None,
+        candidate=None,
     ):
         if context is None:
             with file_lock(self.store.base / "run.lock", blocking=False):
@@ -149,6 +157,7 @@ class CoreEngine:
                 try:
                     result = self.context(
                         stage,
+                        idea_id=idea_id,
                         group_id=group_id,
                         task_id=task_id,
                         attempt_id=attempt_id,
@@ -161,6 +170,9 @@ class CoreEngine:
                 self.store.finish_run(manual.run_id, "prepared")
                 return result
         profile = self._profile(stage)
+        if stage == "add-group" and not idea_id:
+            raise ValueError("Group planning requires an explicit idea.")
+        idea = self.store.get("idea", idea_id) if idea_id else None
         task = self.store.get("task", task_id) if task_id else None
         if task:
             if group_id and group_id != task["group_id"]:
@@ -320,6 +332,22 @@ class CoreEngine:
                 if path.stat().st_size > 65_536:
                     raise ValueError("Compact project instructions before dispatch.")
                 payload["project_instructions"][name] = path.read_text(encoding="utf-8")
+        if stage == "add-group":
+            existing = self.store.list("group", idea_id=idea_id)
+            payload["idea"] = {key: value[:8000] for key, value in idea.items()}
+            payload["existing_groups"] = [
+                {key: value[:4000] for key, value in item.items()} for item in existing[:25]
+            ]
+            payload["existing_groups_total"] = len(existing)
+            payload["planning_context_truncated"] = (
+                len(existing) > 25
+                or any(len(value) > 8000 for value in idea.values())
+                or any(len(value) > 4000 for item in existing[:25] for value in item.values())
+            )
+            payload["response_schema"] = {
+                "serialized_limit": "The entire UTF-8 JSON response must be at most 2,000,000 bytes.",
+                "groups": "On success: 1 to 25 objects with only a nonempty title string of at most 16000 characters. State each group's goal and independence/acceptance boundaries in report. Python creates managed worktrees and persists groups bound to this idea.",
+            }
         if stage == "create-steps-list":
             idea = self.store.get("idea", group["idea_id"])
             existing = self.store.list("task", group_id=group_id)
@@ -415,6 +443,17 @@ class CoreEngine:
             receipt = receipts["graph.query"]
             service = self._graph(payload["worktree"], execution["run_id"])
             snapshot = service.ensure()
+            if receipt.get("kind") == "not-applicable":
+                if (
+                    not snapshot.get("no_code")
+                    or receipt.get("status") != "no-code"
+                    or receipt.get("generation") != snapshot["generation"]
+                    or receipt.get("fingerprint") != snapshot["fingerprint"]
+                ):
+                    raise ToolingError(
+                        "Graph evidence is stale or has no verified no-code inventory."
+                    )
+                return
             command_id = receipt.get("command_id", "")
             if not command_id or Path(command_id).name != command_id:
                 raise ToolingError("Graph command identity is invalid.")
@@ -451,6 +490,24 @@ class CoreEngine:
             raise ValueError("This request cannot accept a result.")
         self._validate_repository(json.loads(row["payload"]))
         proposals = []
+        groups = []
+        if row["stage"] == "add-group" and response["status"] == "success":
+            groups = response.get("groups")
+            if (
+                not isinstance(groups, list)
+                or not 1 <= len(groups) <= 25
+                or any(
+                    not isinstance(group, dict)
+                    or set(group) != {"title"}
+                    or not isinstance(group["title"], str)
+                    or not group["title"].strip()
+                    or len(group["title"]) > 16000
+                    for group in groups
+                )
+            ):
+                raise ValueError(
+                    "Group proposals require 1 to 25 objects with a nonempty bounded title."
+                )
         if row["stage"] == "create-steps-list" and "tasks" in response:
             proposals = response["tasks"]
             if (
@@ -482,7 +539,7 @@ class CoreEngine:
         with (
             (
                 file_lock(self.store.base / "run.lock", blocking=False)
-                if proposals and row["status"] == "prepared"
+                if (proposals or groups) and row["status"] == "prepared"
                 else nullcontext()
             ),
             self.store.connect() as db,
@@ -495,6 +552,19 @@ class CoreEngine:
                 if json.loads(current["response"]) != response:
                     raise ValueError("A different result was already retained for this request.")
                 return response
+            if row["stage"] in {"add-group", "create-steps-list"}:
+                self._validate_request(json.loads(row["payload"]))
+            if groups:
+                from corinthos.engine.integration import _group_worktree
+
+                idea_id = json.loads(row["payload"])["idea"]["id"]
+                for index, proposal in enumerate(groups):
+                    identity = hashlib.sha256(f"{request_id}:{index}".encode()).hexdigest()[:32]
+                    worktree = _group_worktree(self.store, identity, reuse=True)
+                    db.execute(
+                        "INSERT INTO engine_groups(id,idea_id,title,worktree) VALUES(?,?,?,?)",
+                        (identity, idea_id, proposal["title"], str(worktree)),
+                    )
             if proposals:
                 group_id = json.loads(row["payload"])["group"]["id"]
                 position = db.execute(
@@ -792,6 +862,7 @@ class CoreEngine:
         provider_name="command",
         cancelled=lambda: False,
         on_started=None,
+        _ownership=None,
     ):
         if not group_ids or len(group_ids) != len(set(group_ids)) or not 1 <= max_attempts <= 100:
             raise ValueError("Select distinct groups and a positive bounded attempt limit.")
@@ -805,7 +876,11 @@ class CoreEngine:
             on_started(context.run_id)
         owns_run = False
         try:
-            with file_lock(self.store.base / "run.lock", blocking=False) as ownership:
+            with (
+                nullcontext(_ownership)
+                if _ownership is not None
+                else file_lock(self.store.base / "run.lock", blocking=False)
+            ) as ownership:
                 owns_run = True
                 self._owner_fd = ownership.fileno()
                 groups = [self.store.get("group", identifier) for identifier in group_ids]

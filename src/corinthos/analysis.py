@@ -87,7 +87,7 @@ def analyze_project(project, provider=None, *, cancelled=lambda: False):
         engine._provider_name = provider or "command"
         # Import owns run.lock; explicit context avoids recursively acquiring that lock.
         context = ExecutionContext(store.project_id, new_id(), str(store.source_root))
-        store.new_run(context)
+        store.new_run(context, purpose="analysis")
         try:
             request = engine.context("analyze-project", context=context)
         finally:
@@ -119,9 +119,15 @@ def analyze_project(project, provider=None, *, cancelled=lambda: False):
             if isinstance(model, str) and len(model) <= 256:
                 metadata["actual_model"] = model
         else:
+            structural_status = (
+                "Graphify's file classifier found no supported code. No code graph was extracted. "
+                if snapshot.get("no_code")
+                else "Graphify extracted the repository's code structure. "
+            )
             report = (
                 "## Static technical findings\n\n"
-                "Graphify extracted the repository's code structure. No model inference was run; "
+                + structural_status
+                + "No model inference was run; "
                 "business intent comes from the owner's PROJECT.md description.\n\n" + graph["text"]
             )
             engine.result(request["request_id"], {"status": "success", "report": report})

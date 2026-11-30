@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
@@ -82,20 +83,45 @@ def create_group(root, idea_id, title, worktree=None):
         raise ValueError("Register a managed Git repository or supply an existing worktree.")
     store.get("idea", idea_id)
     identity = new_id()
+    with file_lock(store.base / "run.lock", blocking=False):
+        destination = _group_worktree(store, identity)
+        return store._add("group", idea_id=idea_id, title=title, worktree=str(destination))
+
+
+def _group_worktree(store, identity, *, reuse=False):
+    if not store.managed or not store.repository:
+        raise ValueError("Group proposals require a managed registered Git repository.")
     destination = store.root / "agents/worktrees" / identity
     plain_path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with file_lock(store.base / "run.lock", blocking=False):
-        _git(
-            store.source_root,
-            "worktree",
-            "add",
-            "-b",
-            "corinthos/group-" + identity,
-            str(destination),
-            "HEAD",
-        )
-        return store._add("group", idea_id=idea_id, title=title, worktree=str(destination))
+    branch = "corinthos/group-" + identity
+    if reuse and destination.exists():
+        if (
+            _common(destination) != _common(store.source_root)
+            or _git(destination, "symbolic-ref", "--short", "HEAD")[1] != branch
+            or _git(destination, "status", "--porcelain")[1]
+            or _git(destination, "rev-parse", "HEAD")[1]
+            != _git(store.source_root, "rev-parse", "HEAD")[1]
+        ):
+            raise ValueError("Retained group allocation changed; its worktree was preserved.")
+        return destination
+    arguments = ["worktree", "add", "-b", branch, str(destination), "HEAD"]
+    if (
+        reuse
+        and _git(store.source_root, "show-ref", "--verify", "refs/heads/" + branch, check=False)[0]
+        == 0
+    ):
+        if (
+            _git(store.source_root, "rev-parse", "refs/heads/" + branch)[1]
+            != _git(store.source_root, "rev-parse", "HEAD")[1]
+        ):
+            raise ValueError("Retained group allocation changed; its branch was preserved.")
+        arguments = ["worktree", "add", str(destination), branch]
+    _git(
+        store.source_root,
+        *arguments,
+    )
+    return destination
 
 
 class IntegrationQueue:
@@ -124,6 +150,7 @@ class IntegrationQueue:
         )
 
     def preflight(self, group_ids, base="main"):
+        self._validate_repository()
         if self._cancelled():
             raise CancelledError("Codemaster integration cancelled.")
         if not group_ids or len(group_ids) != len(set(group_ids)):
@@ -163,7 +190,16 @@ class IntegrationQueue:
 
         validate_source(worktree, read_project(self.store.root)["catalog_home"])
 
+    def _validate_repository(self):
+        current = EngineStore(self.store.root)
+        if (
+            current.project_id != self.store.project_id
+            or current.source_root.resolve() != self.store.source_root.resolve()
+        ):
+            raise ValueError("Repository registration changed; prepare a new bound run.")
+
     def commit_groups(self, snapshots):
+        self._validate_repository()
         for identity, snapshot in snapshots.items():
             group = self.store.get("group", identity)
             worktree = Path(group["worktree"])
@@ -382,6 +418,7 @@ class IntegrationQueue:
         base="main",
         reviewer=None,
         on_started=None,
+        _ownership=None,
     ):
         if not group_ids or len(group_ids) != len(set(group_ids)):
             raise ValueError("Select distinct groups for serial integration.")
@@ -391,7 +428,11 @@ class IntegrationQueue:
             run_id = context.run_id
         self.run_id = run_id
         records = []
-        with file_lock(self.store.base / "run.lock", blocking=False) as ownership:
+        with (
+            nullcontext(_ownership)
+            if _ownership is not None
+            else file_lock(self.store.base / "run.lock", blocking=False)
+        ) as ownership:
             if context is not None:
                 self.store.new_run(context)
             self.owner_fd = ownership.fileno()
@@ -447,6 +488,7 @@ class IntegrationQueue:
     def _integrate_one(
         self, record, group, command, provider_name, publish, remote, base, reviewer
     ):
+        self._validate_repository()
         source = self.store.source_root
         worktree = Path(group["worktree"])
         self._validate_source(worktree)
@@ -564,22 +606,23 @@ def run_pipeline(
     from corinthos.engine.workflow import CoreEngine
 
     queue = IntegrationQueue(root, cancelled=cancelled, timeout=timeout)
-    snapshots = queue.preflight(group_ids, base)
-    with CoreEngine(root) as engine:
-        result = engine.run_groups(
-            group_ids,
-            command,
-            max_attempts,
-            timeout,
-            provider_name=provider_name,
-            cancelled=cancelled,
-            on_started=on_started,
-        )
-    if result["status"] != "success":
-        return result
-    queue.run_id = result["run_id"]
-    try:
-        with file_lock(queue.store.base / "run.lock", blocking=False) as ownership:
+    with file_lock(queue.store.base / "run.lock", blocking=False) as ownership:
+        snapshots = queue.preflight(group_ids, base)
+        with CoreEngine(root) as engine:
+            result = engine.run_groups(
+                group_ids,
+                command,
+                max_attempts,
+                timeout,
+                provider_name=provider_name,
+                cancelled=cancelled,
+                on_started=on_started,
+                _ownership=ownership,
+            )
+        if result["status"] != "success":
+            return result
+        queue.run_id = result["run_id"]
+        try:
             queue.owner_fd = ownership.fileno()
             with queue.store.connect() as db:
                 db.execute(
@@ -587,19 +630,21 @@ def run_pipeline(
                     (queue.run_id,),
                 )
             queue.commit_groups(snapshots)
-        queue.owner_fd = None
-        return queue.integrate(
-            group_ids,
-            run_id=result["run_id"],
-            command=command,
-            provider_name=provider_name,
-            publish=publish,
-            remote=remote,
-            base=base,
-            on_started=on_started,
-        )
-    except BaseException as error:
-        queue.store.finish_run(
-            queue.run_id, "cancelled" if isinstance(error, CancelledError) else "failed"
-        )
-        raise
+            return queue.integrate(
+                group_ids,
+                run_id=result["run_id"],
+                command=command,
+                provider_name=provider_name,
+                publish=publish,
+                remote=remote,
+                base=base,
+                on_started=on_started,
+                _ownership=ownership,
+            )
+        except BaseException as error:
+            queue.store.finish_run(
+                queue.run_id, "cancelled" if isinstance(error, CancelledError) else "failed"
+            )
+            raise
+        finally:
+            queue.owner_fd = None

@@ -139,6 +139,35 @@ describe("two-page GUI",()=>{
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
     expect(host.textContent).toContain("Welcome to Corinthos");
   });
+  it.each(["create","import"])("cancels a delayed %s start from its closed dialog",async(kind)=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finishStart:(value:unknown)=>void=()=>undefined;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method===`gui.${kind}`)return new Promise(resolve=>{finishStart=resolve;});
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"late-op",kind,status:"CANCELLED",phase:"Stopped",project:null,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await click(kind==="create"?"Create Project":"Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());await click("Update");
+    await act(async()=>{const operation={operation_id:"late-op",kind,status:"RUNNING",phase:"Starting",project:null,run:null};finishStart({ok:true,value:kind==="create"?operation:{operation}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.operation.cancel"&&call[1].params.operation_id==="late-op")).toBe(true);
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+  });
+  it("retains a delayed execution without closing the replacement dialog",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finishStart:(value:unknown)=>void=()=>undefined;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.summary")return{ok:true,value:{kind:"tasks",empty:false,items:["First"],groups:[{id:"first",title:"First",status:"pending"}]}};
+      if(args?.method==="gui.execute")return new Promise(resolve=>{finishStart=resolve;});
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await act(async()=>host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!.click());await click("Execute selected groups");
+    await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());await click("Update");
+    await act(async()=>{finishStart({ok:true,value:{empty:false,operation:{operation_id:"execute-op",kind:"execute",status:"RUNNING",phase:"Executing",project,run:null}}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+  });
   it("does not cancel a background import when closing Update",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{

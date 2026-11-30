@@ -10,19 +10,13 @@ from corinthos import __version__, continuity, gui, providers, runtime, updater,
 from corinthos.engine import api as engine_api
 from corinthos.errors import IntegrityError
 from corinthos.skills import list_skills, show_skill
-from corinthos.user_state import read_state, update_state
+from corinthos.user_state import update_state
 
 
 def projects_list():
-    from corinthos.projects import ProjectCatalog
+    from corinthos.projects import projects_list as list_projects
 
-    recent = read_state("recent-projects.json", {"version": 1, "projects": []}).get("projects", [])
-    known = {row.get("project_id") for row in recent if isinstance(row, dict)}
-    rows = [
-        *recent,
-        *(project for project in ProjectCatalog().list() if project["project_id"] not in known),
-    ]
-    return {"projects": rows[:64]}
+    return list_projects()
 
 
 def _remember(project):

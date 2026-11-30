@@ -9,7 +9,7 @@ from pathlib import Path
 
 from corinthos.analysis import analyze_project
 from corinthos.errors import CorinthosError
-from corinthos.projects import ProjectCatalog, read_project
+from corinthos.projects import ProjectCatalog, projects_list, read_project
 
 
 def parser():
@@ -70,6 +70,8 @@ def execute(args):
             EngineStore(args.root).get("group", args.group)["worktree"] if args.group else None
         )
         return run_checks(args.root, worktree=worktree)
+    if args.action == "list" and args.home is None:
+        return projects_list()
     catalog = ProjectCatalog(args.home)
     if args.action == "create":
         return catalog.create(args.name, args.description, args.repository)

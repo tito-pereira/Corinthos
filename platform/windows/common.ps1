@@ -88,12 +88,16 @@ function Protect-CorinthosEngine([string] $Directory, [string] $Scope) {
     Assert-PlainPath $Directory
     if ($Scope -eq 'Machine') {
         $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
         $acl.SetAccessRuleProtection($true, $false)
         foreach ($entry in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
             $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
                 [Security.Principal.SecurityIdentifier]::new($entry[0]), $entry[1],
                 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
         }
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new('S-1-3-4'), 'ReadPermissions',
+            'ContainerInherit,ObjectInherit', 'None', 'Allow'))
         Set-Acl -LiteralPath $Directory -AclObject $acl
     }
 }

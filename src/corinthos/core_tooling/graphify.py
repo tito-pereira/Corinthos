@@ -65,6 +65,10 @@ def _ignored(name):
     return name in _IGNORED or name.startswith((".test-tmp", ".test-temp"))
 
 
+def _walk_error(error):
+    raise error
+
+
 def _revision(root):
     git = root / ".git"
     try:
@@ -244,6 +248,13 @@ class GraphService:
         }
 
     def ensure(self):
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise ToolingError("Graphify command was cancelled.")
+        try:
+            if version("graphifyy") != GRAPHIFY_VERSION:
+                raise ToolingError("The pinned Graphify runtime is unavailable.")
+        except PackageNotFoundError as error:
+            raise ToolingError("The pinned Graphify runtime is unavailable.") from error
         self.directory.mkdir(parents=True, exist_ok=True)
         with file_lock(self.directory / "write.lock"):
             before, revision = self._fingerprint()
@@ -257,8 +268,23 @@ class GraphService:
             generation = uuid4().hex
             stage = self.directory / (".staging-" + generation)
             previous = Path(current["graph_path"]) if current else None
+            from graphify.detect import FileType, classify_file
+
+            code_found = False
+            for directory, folders, names in os.walk(self.worktree, onerror=_walk_error):
+                folders[:] = [name for name in folders if not _ignored(name)]
+                for name in names:
+                    path = Path(directory) / name
+                    if not _ignored(name) and classify_file(path) == FileType.CODE:
+                        code_found = True
+                        break
+                if code_found:
+                    break
+            no_code = not code_found
             if (
-                previous is not None
+                not no_code
+                and previous is not None
+                and not current.get("no_code")
                 and previous.is_relative_to(self.directory)
                 and current.get("graphify_version") == GRAPHIFY_VERSION
                 and current.get("schema_version") == 1
@@ -274,7 +300,25 @@ class GraphService:
                 arguments = ["extract", str(self.worktree), "--code-only", "--out", str(stage)]
                 for pattern in _SOURCE_EXCLUDES:
                     arguments.extend(("--exclude", pattern))
-            _, receipt = self._run(arguments, stage)
+            if no_code:
+                atomic_json(
+                    stage / "graph.json",
+                    {
+                        "graph": {"schema_version": 1, "graphify_version": GRAPHIFY_VERSION},
+                        "nodes": [],
+                        "links": [],
+                    },
+                )
+                receipt = {
+                    "kind": "source-inventory",
+                    "status": "no-code",
+                    "tool": "graphify-classifier",
+                    "version": GRAPHIFY_VERSION,
+                    "fingerprint": before,
+                    "worktree": str(self.worktree),
+                }
+            else:
+                _, receipt = self._run(arguments, stage)
             graph = stage / "graph.json"
             self._graph(graph)
             after, _ = self._fingerprint()
@@ -295,6 +339,7 @@ class GraphService:
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "build_receipt": receipt,
                 "index_status": "built",
+                "no_code": no_code,
             }
             atomic_json(stage / "generation.json", snapshot)
             stage.rename(destination)
@@ -303,6 +348,19 @@ class GraphService:
 
     def _read(self, arguments, *, max_chars=64000):
         snapshot = self.ensure()
+        if snapshot.get("no_code"):
+            return {
+                "text": "No Graphify-classified code is present. No code graph was extracted; use the owner's project context to plan the initial implementation.",
+                "truncated": False,
+                "receipt": {
+                    "kind": "not-applicable",
+                    "status": "no-code",
+                    "generation": snapshot["generation"],
+                    "fingerprint": snapshot["fingerprint"],
+                    "worktree": str(self.worktree),
+                },
+                "snapshot": snapshot,
+            }
         path = Path(snapshot["graph_path"])
         with file_lock(self.directory / ("query-" + snapshot["generation"] + ".lock")):
             before = _digest(path)

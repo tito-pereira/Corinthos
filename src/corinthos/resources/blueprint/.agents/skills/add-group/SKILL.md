@@ -8,7 +8,7 @@ Model Potency: High
 
 ## Required Actions
 
-1. Run `corinthos engine context --root PROJECT --stage add-group` for the explicitly bound managed project.
+1. Run `corinthos engine context --root PROJECT --stage add-group --idea IDEA_ID` for the explicitly bound managed project and selected idea.
 2. Require successful `ponytail.load`, `graph.ensure` and `graph.query` receipts. Read the actual loaded guidance and source-linked graph context. If Python already supplied bound context, validate those receipts instead of creating duplicate requests.
 3. Check project/repository/worktree identity, source generation and freshness. Report missing/stale/failed actions; do not claim successful tool use from slash syntax or another run's receipt.
 

@@ -1005,7 +1005,9 @@ def run_get(project, run_id):
                 "engine": True,
                 "status": status,
                 "integrated": bool(candidates)
-                and all(row["status"] == "integrated" for row in candidates),
+                and all(
+                    row["status"] in {"integrated", "already-integrated"} for row in candidates
+                ),
                 "output_tail": "Inspect the retained engine report for selected-group results.",
                 "error": None,
             }
@@ -1028,7 +1030,13 @@ def runs(project):
         with EngineStore(project["root"]).connect() as db:
             identities = [
                 row[0]
-                for row in db.execute("SELECT id FROM engine_runs ORDER BY rowid DESC LIMIT 25")
+                for row in db.execute(
+                    "SELECT r.id FROM engine_runs r "
+                    "WHERE COALESCE(json_extract(r.context,'$.purpose'),'execution') <> 'analysis' "
+                    "AND NOT EXISTS (SELECT 1 FROM engine_requests q "
+                    "WHERE q.run_id=r.id AND q.stage='analyze-project') "
+                    "ORDER BY r.rowid DESC LIMIT 25"
+                )
             ]
         rows.extend(
             {**run_get(project, identity), "skill": "codemaster"} for identity in identities

@@ -36,6 +36,7 @@ try {
     Clear-AbandonedInstallStages $paths
     [void] [IO.Directory]::CreateDirectory($paths.Cache)
     [void] [IO.Directory]::CreateDirectory($paths.Programs)
+    Protect-CorinthosEngine $paths.Programs $Scope
     Initialize-CorinthosRuntimeLock $paths
     $work = Join-Path $paths.Programs ('.Corinthos-stage-' + [guid]::NewGuid().ToString('N'))
     [void] [IO.Directory]::CreateDirectory($work)

@@ -49,6 +49,8 @@ Explicit migration backs up the older application/checkpoint databases into the 
 
 `analyze-project` is the internal High-potency analysis skill. Graphify reuses a valid source generation or rebuilds stale/missing code structure; targeted source reads can supplement graph evidence. The report records project/repository identity, source revision and content fingerprint, graph generation, relevant input fingerprint, timestamp and requested/reported model where available. ANALYSIS.md is the current readable view, with reusable history in application SQLite. Technical output does not establish undocumented business intent or prove tests passed.
 
+When Graphify's pinned classifier finds no supported code, import records a verified no-code inventory rather than claiming successful code extraction. Initial planning can use the owner's context; adding code triggers real extraction. Analysis activity is kept separate from Codemaster execution history.
+
 ## Testing and CI
 
 Project-wide definitions live in `testing/`; check output belongs under `agents/testing/`. Configure native argument vectors explicitly:

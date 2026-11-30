@@ -368,6 +368,33 @@ def update_start(operation_id):
     return update_status(identity)
 
 
+def _finish_host(record):
+    try:
+        install = _installed()
+        return install, install
+    except (UpdateError, OSError):
+        programs = Path(os.environ.get("ProgramFiles", ""))
+        install = programs / "Corinthos/engine"
+        if (
+            record.get("installation_scope") != "Machine"
+            or not programs.is_absolute()
+            or record.get("installation_root") != str(install)
+        ):
+            raise
+        previous = install.parent / ".Corinthos-previous"
+        marker = previous / "installation.json"
+        plain_path(marker, file=True)
+        value = strict_json(read_bounded(marker, 256 * 1024), 256 * 1024)
+        if (
+            value.get("schema") != 1
+            or value.get("owner") != "corinthos-core"
+            or value.get("state") != "installed"
+            or value.get("version") != record["installed_version"]
+        ):
+            raise UpdateError("INVALID_STATE")
+        return install, previous
+
+
 def update_finish(operation_id, *, restart_gui=False):
     from corinthos.runtime import has_active
 
@@ -375,7 +402,13 @@ def update_finish(operation_id, *, restart_gui=False):
         return busy_status(operation_id)
     identity = _operation_id(operation_id)
     record = _record(identity)
-    if record.get("installation_scope") == "Machine" and not administrator():
+    install, host_install = _finish_host(record)
+    scope = installation_scope(install)
+    if record.get("installation_scope", "User") != scope or (
+        record.get("installation_root") and Path(record["installation_root"]) != install
+    ):
+        raise UpdateError("INVALID_STATE")
+    if scope == "Machine" and not administrator():
         return _view(record, error="ACCESS_DENIED")
     if type(restart_gui) is not bool:
         raise ValueError("Invalid restart choice.")
@@ -393,8 +426,16 @@ def update_finish(operation_id, *, restart_gui=False):
         return _view(record, error="BUSY")
     try:
         root = _op_root(identity)
-        helper = root / "helper/update.ps1"
-        host = root / "host/runtime/python.exe"
+        helper = (
+            host_install / "platform/windows/update.ps1"
+            if scope == "Machine"
+            else root / "helper/update.ps1"
+        )
+        host = (
+            host_install / "runtime/python.exe"
+            if scope == "Machine"
+            else root / "host/runtime/python.exe"
+        )
         plain_path(helper, file=True)
         plain_path(host, file=True)
         if not helper.is_file() or not host.is_file():
@@ -419,10 +460,10 @@ def update_finish(operation_id, *, restart_gui=False):
                 "-OperationId",
                 identity,
                 "-Scope",
-                record.get("installation_scope", "User"),
+                scope,
             ],
             stdin=subprocess.DEVNULL,
-            cwd=root,
+            cwd=install.parent if scope == "Machine" else root,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             close_fds=True,
@@ -492,9 +533,9 @@ def _receive(url, maximum, *, target=None):
         raise UpdateError("SOURCE_UNAVAILABLE") from error
 
 
-def _manifest(identity):
+def _manifest(identity, root=None):
     record = _record(identity)
-    root = _op_root(identity)
+    root = Path(root) if root is not None else _op_root(identity)
     for name in ("manifest.json", "manifest.sig"):
         plain_path(root / name, file=True)
     return verify_manifest(
@@ -607,15 +648,16 @@ def _stage(identity):
     set_phase(identity, "READY", worker_pid=0)
 
 
-def helper_plan(identity, *, verify=False):
+def helper_plan(identity, *, verify=False, root=None):
     record = _record(identity)
     if record["candidate_version"] is None:
         raise UpdateError("INVALID_STATE")
     if verify:
-        manifest = _manifest(identity)
+        root = Path(root) if root is not None else _op_root(identity)
+        manifest = _manifest(identity, root)
         if manifest["version"] != record["candidate_version"]:
             raise UpdateError("VERIFICATION_FAILED")
-        verify_payload(_op_root(identity) / "candidate", manifest)
+        verify_payload(root / "candidate", manifest)
     result = {
         key: record[key]
         for key in ("operation_id", "installed_version", "candidate_version", "restart_gui")
@@ -632,8 +674,16 @@ def main():
     action, identity = arguments[:2]
     _operation_id(identity)
     try:
-        if action in {"_plan", "_verify"} and len(arguments) == 2:
-            print(json.dumps(helper_plan(identity, verify=action == "_verify")))
+        if action in {"_plan", "_verify"} and len(arguments) in {2, 3}:
+            print(
+                json.dumps(
+                    helper_plan(
+                        identity,
+                        verify=action == "_verify",
+                        root=arguments[2] if len(arguments) == 3 else None,
+                    )
+                )
+            )
         elif action == "_phase" and len(arguments) in {3, 4}:
             set_phase(identity, arguments[2], arguments[3] if len(arguments) == 4 else None)
         elif action in {"_check", "_stage"} and len(arguments) == 2:

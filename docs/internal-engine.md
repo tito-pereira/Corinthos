@@ -14,7 +14,7 @@ python -m venv .venv
 
 On POSIX, use `.venv/bin/python` and `.venv/bin/corinthos`. In the maintained repository, install `.[dev]` when development checks are needed. The separate manual distribution needs no Git repository. If its environment is already prepared, use the local console command directly.
 
-The standalone console accepts `corinthos engine ...` and `corinthos-engine ...`. Its optional `run.ps1` helper calls the local environment's `python -m corinthos.engine`; for example, `./run.ps1 status --root PROJECT`. The helper follows the machine's normal script policy.
+The standalone console accepts `corinthos engine ...` and `corinthos-engine ...`. Its optional `run.ps1` helper calls the standalone CLI through the local environment; for example, `./run.ps1 status --root PROJECT`. The helper follows the machine's normal script policy.
 
 ## Project records
 
@@ -85,6 +85,8 @@ Use `changes-needed` with nonempty `instructions` for a correction, or `blocked`
 
 For decomposition, use `--stage create-steps-list --group GROUP_ID`. Project/group stages can omit task/attempt IDs. Planning context supplies the selected idea and up to 25 existing ordered tasks, with truncation/count fields; use `task list --group GROUP_ID` when the complete list is needed. Preserve complete histories through codemaster's integration assessment.
 
+For group planning, use `context --stage add-group --idea IDEA_ID` against a managed project with a registered Git repository. The request includes that idea, bounded existing groups and a response schema. A successful response must contain `groups`, with 1 to 25 objects containing only a nonempty `title` of at most 16000 characters. Python creates separate managed worktrees and persists the groups when consuming the response. The same request/result can be retried without duplicating accepted groups; changed retained worktrees are preserved and refused. Read-only planning results are rejected if their source evidence became stale.
+
 Only a successful `create-steps-list` response imports `tasks`. Supply at most 100 objects, each containing exactly `title`, `description` and `acceptance` as nonempty strings of at most 16000 characters. The entire UTF-8 JSON response must also fit within 2,000,000 bytes, including JSON encoding, all tasks, the report and every other field; the per-field/count limits do not override this total. Python appends them in order in the same transaction that consumes the request; replaying the same result creates no duplicates. Omit `tasks` when no additions are intended. For example:
 
 ```json
@@ -144,6 +146,8 @@ Read-only desktop reports keep complete totals while bounding detail lists to fi
 The deterministic command names `get-ideas`, `get-groups`, `add-group`, `rmv-group`, `add-decision` and `rmv-decision` are also available after `corinthos engine`, using the same arguments as their nested record operations. These commands query or transact SQLite without loading a model skill.
 
 Graphify uses local code extraction by default, with semantic/model backends disabled for that path. Index identity includes source/worktree/content and tool configuration/version. Source edits trigger refresh; separate groups use isolated generations. Graph results help locate relationships and potential impact, while code inspection and required tests establish correctness.
+
+README-only and empty repositories receive a source-fingerprint-bound inventory from Graphify's pinned classifier. Context explicitly records that no supported code and no extracted code graph exist, allowing initial planning and implementation. Adding code invalidates that inventory and requires real extraction; extraction errors on supported code remain failures.
 
 Dynamic group admission, per-merge updater scheduling, Atlas/code visualization, hosted schedules and evaluator twins are outside this implementation. The retained Corinthos desktop is preserved for later core UI reuse. Offline fixture checks do not establish live Codex/Claude behavior or billing.
 

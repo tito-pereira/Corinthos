@@ -40,6 +40,7 @@ def parser():
             command.add_argument("--instructions")
         if action == "context":
             command.add_argument("--stage", required=True)
+            command.add_argument("--idea")
             command.add_argument("--group")
             command.add_argument("--task")
             command.add_argument("--attempt")
@@ -158,7 +159,11 @@ def execute(args):
     with CoreEngine(args.root) as engine:
         if args.action == "context":
             return engine.context(
-                args.stage, group_id=args.group, task_id=args.task, attempt_id=args.attempt
+                args.stage,
+                idea_id=args.idea,
+                group_id=args.group,
+                task_id=args.task,
+                attempt_id=args.attempt,
             )
         if args.action == "result":
             source = Path(args.file)

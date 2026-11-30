@@ -25,6 +25,20 @@ def test_static_analysis_reuses_graph_and_tracks_external_source(tmp_path):
     assert not (repo / "graphify-out").exists()
 
 
+def test_readme_only_import_is_ready_without_claiming_code_extraction(tmp_path):
+    repo = tmp_path / "source"
+    repo.mkdir()
+    (repo / "README.md").write_text("# A new project\n")
+    project = ProjectCatalog(tmp_path / "corinthos").import_project(
+        repo, description="Build a new application", analyzer=analyze_project
+    )
+    assert project["status"] == "ready", project["import_error"]
+    analysis = (Path(project["root"]) / "context/ANALYSIS.md").read_text()
+    assert "No code graph was extracted" in analysis
+    assert "No model inference was run" in analysis
+    assert sorted(path.name for path in repo.iterdir()) == ["README.md"]
+
+
 def test_real_import_analysis_publishes_fixed_docs_without_reentrant_lock(tmp_path):
     repo = tmp_path / "source"
     repo.mkdir()

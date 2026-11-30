@@ -23,6 +23,7 @@ def test_rejects_output_inside_source_and_invalid_query_budget(tmp_path):
 def test_unavailable_process_cannot_publish_a_success_receipt(tmp_path, monkeypatch):
     source = tmp_path / "source"
     source.mkdir()
+    (source / "main.py").write_text("VALUE = 1\n")
     service = GraphService("project", source, tmp_path / "graphs")
 
     def unavailable(*args, **kwargs):
@@ -37,6 +38,7 @@ def test_unavailable_process_cannot_publish_a_success_receipt(tmp_path, monkeypa
 def test_invalid_graph_output_is_never_published(tmp_path, monkeypatch):
     source = tmp_path / "source"
     source.mkdir()
+    (source / "main.py").write_text("VALUE = 1\n")
     service = GraphService("project", source, tmp_path / "graphs")
 
     def invalid_result(arguments, output):

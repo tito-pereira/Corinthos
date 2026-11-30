@@ -10,6 +10,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 type ModalState = null | "create" | "import" | "execute" | "provider" | "update" | "ideas" | "tasks" | "discard";
 type Recent = ProjectRef & { available: boolean };
 type RunTarget = { project: ProjectRef; run_id: string };
+type ProjectOperationOrigin = {scope: string; modal: ModalState; generation: number};
 
 function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
   const panel = useRef<HTMLElement>(null);
@@ -45,7 +46,7 @@ export function App() {
   const [recent, setRecent] = useState<Recent[]>([]);
   const [base, setBase] = useState("");
   const [showRecent, setShowRecent] = useState(false);
-  const [modal, setModal] = useState<ModalState>(null);
+  const [modal, setModalState] = useState<ModalState>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [picking, setPicking] = useState(false);
@@ -80,9 +81,20 @@ export function App() {
   const mounted = useRef(true);
   const streams = useRef<Record<string, { cursor: number; text: string; complete: boolean }>>({});
   const retiredRuns = useRef(new Set<string>());
-  const projectOperationOrigins = useRef<Record<string, {scope: string; modal: ModalState}>>({});
+  const projectOperationOrigins = useRef<Record<string, ProjectOperationOrigin>>({});
   const ready = backend?.connection === "ready";
 
+  function setModal(value: ModalState) {
+    modalGeneration.current++;
+    setSubmitting(false);
+    setModalState(value);
+  }
+  function projectOperationOrigin(): ProjectOperationOrigin {
+    return {scope:scope.current,modal:state.current.modal,generation:modalGeneration.current};
+  }
+  function ownsProjectOrigin(origin: ProjectOperationOrigin) {
+    return scope.current === origin.scope && modalGeneration.current === origin.generation;
+  }
   function rememberOperation(value: GuiOperation) {
     setOperations(previous => ({ ...previous, [value.operation_id]: value }));
   }
@@ -99,10 +111,12 @@ export function App() {
     if (mounted.current) { setRecent(value.projects); setBase(value.base); }
   }
   async function finishProjectOperation(value: GuiOperation) {
-    setCreationId("");
+    setCreationId(previous => previous === value.operation_id ? "" : previous);
     const origin = projectOperationOrigins.current[value.operation_id];
-    const ownsModal = Boolean(origin?.modal && state.current.modal === origin.modal);
+    const ownsOrigin = Boolean(origin && ownsProjectOrigin(origin));
+    const ownsModal = Boolean(ownsOrigin && origin?.modal && state.current.modal === origin.modal);
     if (ownsModal && (value.status === "SUCCEEDED" || value.status === "CANCELLED" || value.kind === "import")) setModal(null);
+    const completionGeneration = modalGeneration.current;
     if (value.kind === "import" && value.status === "SUCCEEDED" && value.result?.discarded) {
       const discarded = value.result.discarded;
       setImportRecovery(previous => previous?.project.project_id === discarded ? null : previous);
@@ -110,12 +124,12 @@ export function App() {
       await readRecents();
       if (state.current.project?.project_id === discarded) await selectProject(null);
     } else if (value.status === "SUCCEEDED" && value.project) {
-      if (value.kind === "create") {setName(""); setDescription(""); setRepository("");}
-      else {setImportPath(""); setImportDescription("");}
+      if (ownsOrigin && value.kind === "create") {setName(""); setDescription(""); setRepository("");}
+      else if (ownsOrigin) {setImportPath(""); setImportDescription("");}
       setImportRecovery(previous => previous?.project.project_id === value.project!.project_id ? null : previous);
       setNotice(value.message || "Project ready.");
       await readRecents();
-      if ((!origin || scope.current === origin.scope) && (ownsModal || state.current.modal === null)) await selectProject(value.project);
+      if (ownsOrigin && origin?.scope === scope.current && completionGeneration === modalGeneration.current && (ownsModal || state.current.modal === null)) await selectProject(value.project);
     } else if (value.kind === "import" && value.project) {
       setImportRecovery({project: value.project, error: value.error || "Import incomplete."});
       await readRecents();
@@ -123,10 +137,16 @@ export function App() {
     else setError(value.error || "Project operation failed.");
     delete projectOperationOrigins.current[value.operation_id];
   }
-  async function trackProjectOperation(value: GuiOperation) {
-    projectOperationOrigins.current[value.operation_id] = {scope:scope.current,modal:state.current.modal};
+  async function trackProjectOperation(value: GuiOperation, origin: ProjectOperationOrigin) {
+    projectOperationOrigins.current[value.operation_id] = origin;
     rememberOperation(value);
-    if (active(value.status)) setCreationId(value.operation_id);
+    if (active(value.status) && origin.modal && !ownsProjectOrigin(origin)) {
+      try {
+        const cancelled = await bridge.cancelOperation(value.operation_id);
+        rememberOperation(cancelled);
+        if (!active(cancelled.status)) await finishProjectOperation(cancelled);
+      } catch (failure) { setNotice(`Project operation continues; cancellation failed: ${errorText(failure)}`); }
+    } else if (active(value.status)) setCreationId(value.operation_id);
     else await finishProjectOperation(value);
   }
   async function selectProject(selected: ProjectRef | null) {
@@ -191,9 +211,7 @@ export function App() {
           const conversation = Object.values(state.current.conversations).find(item => item.messages.some(message => message.operation_id === value.operation_id));
           if (conversation) mergeConversation(await bridge.conversationGet(conversation.conversation_id));
         }
-        if (value.operation_id === state.current.creationId && !active(value.status)) {
-          await finishProjectOperation(value);
-        } else if (value.kind === "import" && !active(value.status)) {
+        if ((value.kind === "create" || value.kind === "import") && !active(value.status)) {
           await finishProjectOperation(value);
         }
         if (value.kind === "action" && !active(value.status)) {
@@ -277,10 +295,11 @@ export function App() {
     catch (failure) { setError(errorText(failure)); }
   }
   async function createProject() {
+    const origin = projectOperationOrigin();
     setSubmitting(true); setError("");
-    try { await trackProjectOperation(await bridge.createProject(name, description, undefined, repository || undefined)); }
-    catch (failure) { setError(errorText(failure)); }
-    finally { setSubmitting(false); }
+    try { await trackProjectOperation(await bridge.createProject(name, description, undefined, repository || undefined), origin); }
+    catch (failure) { if (ownsProjectOrigin(origin)) setError(errorText(failure)); }
+    finally { if (ownsProjectOrigin(origin)) setSubmitting(false); }
   }
   async function selectRepository() {
     setPicking(true); setError("");
@@ -289,26 +308,28 @@ export function App() {
     finally { setPicking(false); }
   }
   async function importProject() {
+    const origin = projectOperationOrigin();
     setSubmitting(true); setError("");
     try {
       const value = await bridge.importProject(importPath, importDescription, provider || undefined);
-      if (value.operation) await trackProjectOperation(value.operation);
-      else if (value.project) { setModal(null); await readRecents(); await selectProject(value.project); }
-    } catch (failure) { setError(errorText(failure)); }
-    finally { setSubmitting(false); }
+      if (value.operation) await trackProjectOperation(value.operation, origin);
+      else if (value.project && ownsProjectOrigin(origin)) { setModal(null); await readRecents(); await selectProject(value.project); }
+    } catch (failure) { if (ownsProjectOrigin(origin)) setError(errorText(failure)); }
+    finally { if (ownsProjectOrigin(origin)) setSubmitting(false); }
   }
   async function recoverImport(action: "retry" | "discard") {
     if (!importRecovery) return;
     const origin = importRecovery.project;
+    const operationOrigin = projectOperationOrigin();
     setSubmitting(true); setError("");
     try {
       if (action === "retry") {
         const value = await bridge.retryImport(origin, provider || undefined);
-        if (value.operation) await trackProjectOperation(value.operation);
+        if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
         else if (value.project) { setImportRecovery(null); await readRecents(); await selectProject(value.project); }
       } else {
         const value = await bridge.discardImport(origin);
-        if (value.operation) await trackProjectOperation(value.operation);
+        if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
         else { setImportRecovery(null); setNotice(value.message || "Incomplete import discarded; repository and authored content preserved."); await readRecents(); }
       }
     } catch (failure) { setError(errorText(failure)); }
@@ -316,7 +337,7 @@ export function App() {
   }
   async function closeModal() {
     const origin = projectOperationOrigins.current[creationId];
-    if (creationId && active(operations[creationId]?.status) && origin?.modal && origin.modal === modal) {
+    if (creationId && active(operations[creationId]?.status) && origin?.modal && ownsProjectOrigin(origin) && origin.modal === modal) {
       try {
         const result = await bridge.cancelOperation(creationId);
         rememberOperation(result);
@@ -326,21 +347,21 @@ export function App() {
       } catch (failure) { setError(errorText(failure)); }
       return;
     }
-    modalGeneration.current++; setModal(null); setError("");
+    setModal(null); setError("");
   }
   async function openSummary(kind: "ideas" | "tasks") {
     if (!project) return;
-    const generation = ++modalGeneration.current;
     const origin = project;
     setModal(kind); setSummary(null); setSummaryProject(origin.name); setSummaryOrigin({project:origin,kind}); setLoadingMore(false); setError("");
+    const generation = modalGeneration.current;
     try { const result = await bridge.summary(origin, kind); if (generation === modalGeneration.current) setSummary(result); }
     catch (failure) { if (generation === modalGeneration.current) setError(errorText(failure)); }
   }
   async function openExecution() {
     if (!project) return;
-    const generation = ++modalGeneration.current;
     const origin = project;
     setExecutionProject(origin); setSelectedGroups([]); setSummary(null); setSummaryProject(origin.name); setSummaryOrigin({project:origin,kind:"tasks"}); setLoadingMore(false); setModal("execute"); setError("");
+    const generation = modalGeneration.current;
     try { const result = await bridge.summary(origin, "tasks"); if (generation === modalGeneration.current) setSummary(result); }
     catch (failure) { if (generation === modalGeneration.current) setError(errorText(failure)); }
   }
@@ -366,13 +387,16 @@ export function App() {
   async function executeTasks() {
     if (!executionProject || selectedGroups.length === 0 || !provider) return;
     const origin = executionProject;
+    const generation = modalGeneration.current;
     setSubmitting(true); setError("");
     try {
       const result = await bridge.execute(origin, provider, selectedGroups);
+      if (result.operation) rememberOperation(result.operation);
+      if (generation !== modalGeneration.current) return;
       if (result.empty) {setSummary({kind:"tasks",empty:true,items:[],groups:[]}); setSelectedGroups([]);}
-      else if (result.operation) {rememberOperation(result.operation); setModal(null); setNotice(`Started selected groups for ${origin.name}.`);}
-    } catch (failure) { setError(errorText(failure)); }
-    finally { setSubmitting(false); }
+      else if (result.operation) {setModal(null); setNotice(`Started selected groups for ${origin.name}.`);}
+    } catch (failure) { if (generation === modalGeneration.current) setError(errorText(failure)); }
+    finally { if (generation === modalGeneration.current) setSubmitting(false); }
   }
   async function actOnRun(target: RunTarget, action: "apply" | "discard" | "cancel", summary = "") {
     setError("");

@@ -297,14 +297,19 @@ class EngineStore:
                 )
             ]
 
-    def new_run(self, context):
+    def new_run(self, context, *, purpose="execution"):
+        if purpose not in {"execution", "analysis"}:
+            raise ValueError("Select a supported engine run purpose.")
+        metadata = context.metadata()
+        if purpose == "analysis":
+            metadata["purpose"] = purpose
         with self.connect() as db:
             db.execute(
                 "INSERT INTO engine_runs VALUES(?,?,?,?,NULL)",
                 (
                     context.run_id,
                     "running",
-                    json.dumps(context.metadata()),
+                    json.dumps(metadata),
                     now(),
                 ),
             )
