@@ -4,7 +4,7 @@
 import json
 import os
 import sqlite3
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -57,7 +57,11 @@ class EngineStore:
         plain_path(self.root)
         if not self.root.is_dir():
             raise ValueError("Select an existing project directory.")
-        self.base = self.root / "context_agents/corinthos/engine"
+        managed = self.root / "agents/state/application.sqlite3"
+        self.managed = managed.is_file()
+        self.base = self.root / (
+            "agents/state" if self.managed else "context_agents/corinthos/engine"
+        )
         self.database = self.base / "application.sqlite3"
         plain_path(self.database, file=True)
         if not self.database.is_file():
@@ -71,22 +75,32 @@ class EngineStore:
         ):
             raise ValueError("Engine state belongs to another root or schema; it was preserved.")
         self.project_id = metadata["project_id"]
+        self.repository = Path(metadata["repository"]) if metadata.get("repository") else None
+        self.source_root = self.repository or (
+            self.root / "repo" if (self.root / "repo").is_dir() else self.root
+        )
+        self.cache = self.root / "agents/cache" if self.managed else self.base / "graphs"
 
     @classmethod
-    def initialize(cls, root):
+    def initialize(cls, root, *, managed=False, project_id=None):
         root = Path(root).absolute()
         plain_path(root)
         if not root.is_dir():
             raise ValueError("Select an existing project directory.")
-        base = root / "context_agents/corinthos/engine"
+        managed = managed or (root / "agents/state/application.sqlite3").is_file()
+        base = root / ("agents/state" if managed else "context_agents/corinthos/engine")
         plain_path(base)
         database = base / "application.sqlite3"
         plain_path(database, file=True)
         if database.exists():
             return cls(root)
-        project_id = new_id()
+        if project_id is not None:
+            UUID(str(project_id))
+            project_id = str(project_id)
+        else:
+            project_id = new_id()
         marker = root / "context_agents/corinthos/state.json"
-        if marker.is_file():
+        if marker.is_file() and not managed:
             plain_path(marker, file=True)
             value = json.loads(marker.read_text(encoding="utf-8"))
             if os.path.normcase(value.get("root", "")) != os.path.normcase(str(root)):
@@ -103,11 +117,16 @@ class EngineStore:
         ignore = base / ".gitignore"
         if not ignore.exists():
             ignore.write_text("*\n", encoding="utf-8")
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             db.executescript(_SCHEMA)
             db.executemany(
                 "INSERT OR IGNORE INTO engine_meta VALUES (?, ?)",
-                [("schema", "1"), ("root", str(root)), ("project_id", project_id)],
+                [
+                    ("schema", "1"),
+                    ("root", str(root)),
+                    ("project_id", project_id),
+                    ("layout", "managed" if managed else "legacy"),
+                ],
             )
         return cls(root)
 
@@ -148,6 +167,10 @@ class EngineStore:
         if not value.strip():
             raise ValueError("A group needs an existing working directory.")
         worktree = Path(value).absolute()
+        if self.managed:
+            from corinthos.projects import validate_source
+
+            validate_source(worktree, self.root.parents[1])
         if not worktree.is_dir():
             raise ValueError("A group needs an existing working directory.")
         plain_path(worktree)

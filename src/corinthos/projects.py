@@ -1,0 +1,741 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Managed project catalog, external repositories and recoverable static imports."""
+
+import hashlib
+import json
+import os
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from uuid import UUID
+
+from corinthos.engine.execution_context import new_id
+from corinthos.engine.store import EngineStore, now
+from corinthos.filesystem import atomic_json, file_lock, plain_path, read_json
+from corinthos.user_state import state_root
+
+CONTEXT_FILES = ("PROJECT.md", "DECISIONS.md", "ARCHITECTURE.md", "CURRENT_STATE.md", "ANALYSIS.md")
+_PROJECT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS project_files(path TEXT PRIMARY KEY, sha256 TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_import_jobs(
+ id TEXT PRIMARY KEY, status TEXT NOT NULL, stage TEXT NOT NULL,
+ started_at TEXT NOT NULL, finished_at TEXT, error TEXT, metadata TEXT);
+"""
+_INSTRUCTIONS = """# Project instructions
+
+Use the registered external repository for source work. Its authoritative path is
+stored in agents/state/application.sqlite3 and supplied by Corinthos. Preserve the
+repository's own instructions and user-authored context. Do not modify Corinthos
+engine code. Put additional runtime material under agents/.
+
+## Model Potency
+
+High:
+Medium:
+Low:
+"""
+
+
+def _text(value, label, limit=16_384, *, empty=True):
+    if not isinstance(value, str) or len(value) > limit or (not empty and not value.strip()):
+        raise ValueError(f"Supply a bounded {label}.")
+    return value
+
+
+def validate_source(path, home):
+    """Keep registered source/worker paths outside protected application binaries."""
+    path = Path(path).absolute()
+    roots = [Path(home).absolute() / "engine"]
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(os.environ["LOCALAPPDATA"]) / "Programs/Corinthos")
+    if os.environ.get("ProgramFiles"):
+        roots.append(Path(os.environ["ProgramFiles"]) / "Corinthos")
+    for protected in roots:
+        if path == protected or protected in path.parents or path in protected.parents:
+            raise ValueError("The protected Corinthos engine cannot be a project source/worktree.")
+    return path
+
+
+def _id(value):
+    try:
+        text = str(value)
+        UUID(text)
+        return text
+    except (ValueError, AttributeError, TypeError) as error:
+        raise ValueError("Select a valid project identity.") from error
+
+
+def _hash(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _write(path, body):
+    path = Path(path)
+    plain_path(path, file=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, prefix=".corinthos-", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(body.encode("utf-8") if isinstance(body, str) else body)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            plain_path(path, file=True)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _metadata(store):
+    with store.connect() as db:
+        return dict(db.execute("SELECT key,value FROM engine_meta"))
+
+
+def _set_metadata(store, **values):
+    with store.connect() as db:
+        db.executemany(
+            "INSERT INTO engine_meta(key,value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [(key, str(value) if value is not None else "") for key, value in values.items()],
+        )
+
+
+def is_managed(root):
+    path = Path(root).absolute() / "agents/state/project.json"
+    plain_path(path, file=True)
+    return path.is_file()
+
+
+def read_project(root):
+    root = Path(root).absolute()
+    plain_path(root)
+    marker = read_json(root / "agents/state/project.json")
+    if not marker or marker.get("version") != 1 or marker.get("root") != str(root):
+        raise ValueError("Select a registered managed Corinthos project.")
+    store = EngineStore(root)
+    if not store.managed or marker.get("project_id") != store.project_id:
+        raise ValueError("Managed project identity disagrees with its application database.")
+    metadata = _metadata(store)
+    return {
+        "project_id": store.project_id,
+        "root": str(root),
+        "name": metadata.get("name", root.name),
+        "description": metadata.get("description", ""),
+        "repository": metadata.get("repository") or None,
+        "status": metadata.get("status", "created"),
+        "import_error": metadata.get("import_error") or None,
+        "import_stage": metadata.get("import_stage") or None,
+        "import_job_id": metadata.get("import_job_id") or None,
+        "catalog_home": marker["catalog_home"],
+    }
+
+
+class ProjectCatalog:
+    def __init__(self, home=None):
+        chosen = home if home is not None else os.environ.get("CORINTHOS_HOME")
+        self.home = Path(chosen).absolute() if chosen else state_root()
+        plain_path(self.home)
+        self.database = self.home / "state/corinthos.sqlite3"
+        self.directory = self.home / "projects"
+        plain_path(self.database, file=True)
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.executescript(
+                "CREATE TABLE IF NOT EXISTS projects("
+                "project_id TEXT PRIMARY KEY,root TEXT NOT NULL UNIQUE,"
+                "name TEXT NOT NULL,created_at TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);"
+            )
+
+    @contextmanager
+    def _connect(self):
+        plain_path(self.database, file=True)
+        db = sqlite3.connect(self.database, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def _rows(self):
+        with self._connect() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM projects ORDER BY rowid")]
+
+    def _root(self, project_id):
+        return self.directory / _id(project_id)
+
+    def _repository(self, repository):
+        path = validate_source(repository, self.home)
+        plain_path(path)
+        if not path.is_dir():
+            raise ValueError("Select an existing repository directory.")
+        if path == self.home / "engine" or (self.home / "engine") in path.parents:
+            raise ValueError("The protected Corinthos engine cannot be a project repository.")
+        return str(path)
+
+    def get(self, project_id):
+        project_id = _id(project_id)
+        rows = [row for row in self._rows() if row["project_id"] == project_id]
+        if not rows:
+            raise ValueError("Unknown managed project identity.")
+        if Path(rows[0]["root"]) != self._root(project_id):
+            raise ValueError("Catalog entry is outside its owned project directory.")
+        project = read_project(rows[0]["root"])
+        if Path(project["catalog_home"]) != self.home:
+            raise ValueError("Managed project belongs to another catalog.")
+        return project
+
+    def list(self):
+        values = []
+        for row in self._rows():
+            try:
+                values.append(self.get(row["project_id"]))
+            except (ValueError, OSError):
+                values.append(
+                    {
+                        "project_id": row["project_id"],
+                        "root": row["root"],
+                        "name": row["name"],
+                        "description": "",
+                        "repository": None,
+                        "status": "unavailable",
+                        "import_error": "Managed project is unavailable.",
+                    }
+                )
+        return values
+
+    def _own(self, store, path):
+        relative = str(Path(path).relative_to(store.root).as_posix())
+        with store.connect() as db:
+            db.execute("INSERT OR REPLACE INTO project_files VALUES(?,?)", (relative, _hash(path)))
+
+    def _ensure(self, root, project_id, name, description):
+        plain_path(root)
+        root.mkdir(parents=True, exist_ok=True)
+        for name_ in ("context", "testing", "agents/state", "agents/cache"):
+            directory = root / name_
+            plain_path(directory)
+            directory.mkdir(parents=True, exist_ok=True)
+        store = EngineStore.initialize(root, managed=True, project_id=project_id)
+        with store.connect() as db:
+            db.executescript(_PROJECT_SCHEMA)
+        marker_path = store.base / "project.json"
+        marker = {
+            "version": 1,
+            "project_id": project_id,
+            "root": str(root),
+            "catalog_home": str(self.home),
+        }
+        existing = read_json(marker_path)
+        if existing is not None and existing != marker:
+            raise ValueError("Existing managed marker was preserved because its identity differs.")
+        if existing is None:
+            atomic_json(marker_path, marker)
+            self._own(store, marker_path)
+        metadata = _metadata(store)
+        if "name" not in metadata:
+            _set_metadata(store, name=name, description=description, status="created")
+        for filename in CONTEXT_FILES:
+            path = root / "context" / filename
+            plain_path(path, file=True)
+            if not path.exists():
+                title = filename.removesuffix(".md").replace("_", " ").title()
+                body = f"# {title}\n"
+                if filename == "PROJECT.md":
+                    body = f"# {name}\n\n## User description\n\n{description}\n"
+                _write(path, body)
+                self._own(store, path)
+        for filename in ("AGENTS.md", "CLAUDE.md"):
+            path = root / filename
+            plain_path(path, file=True)
+            if not path.exists():
+                _write(path, _INSTRUCTIONS)
+                self._own(store, path)
+        checkpoints = store.base / "checkpoints.sqlite3"
+        plain_path(checkpoints, file=True)
+        if not checkpoints.exists():
+            with closing(sqlite3.connect(checkpoints)):
+                pass
+        return store
+
+    def create(self, name, description="", repository=None, project_id=None):
+        _text(name, "project name", 255, empty=False)
+        _text(description, "project description")
+        repository = self._repository(repository) if repository is not None else None
+        with file_lock(self.home / "state/catalog.lock"):
+            existing = [
+                row
+                for row in self._rows()
+                if (
+                    row["project_id"] == str(project_id)
+                    if project_id
+                    else row["name"].casefold() == name.casefold()
+                )
+            ]
+            if not existing and repository:
+                matching = {p["project_id"] for p in self.list() if p["repository"] == repository}
+                existing = [row for row in self._rows() if row["project_id"] in matching]
+            identity = (
+                existing[0]["project_id"]
+                if existing
+                else (_id(project_id) if project_id else new_id())
+            )
+            root = self._root(identity)
+            if not existing and root.exists():
+                raise ValueError("An unregistered destination already exists and was preserved.")
+            store = self._ensure(root, identity, name, description)
+            current = _metadata(store)
+            if repository and current.get("repository") not in (None, "", repository):
+                raise ValueError("Project already has another repository; use explicit relink.")
+            if repository:
+                _set_metadata(store, repository=repository)
+            with self._connect() as db:
+                db.execute(
+                    "INSERT OR IGNORE INTO projects VALUES(?,?,?,?)",
+                    (identity, str(root), name, now()),
+                )
+        return self.get(identity)
+
+    def register_repository(self, root, repository):
+        project = read_project(root)
+        registered = self.get(project["project_id"])
+        if registered["root"] != str(Path(root).absolute()):
+            raise ValueError("Repository registration has another project root.")
+        repository = self._repository(repository)
+        store = EngineStore(root)
+        with file_lock(store.base / "run.lock", blocking=False):
+            _set_metadata(store, repository=repository)
+        return self.get(project["project_id"])
+
+    def relink(self, project_id, repository):
+        return self.register_repository(self.get(project_id)["root"], repository)
+
+    def _matching_repository(self, repository):
+        return next((p for p in self.list() if p["repository"] == repository), None)
+
+    def import_project(self, repository, name=None, description="", analyzer=None):
+        """Import without source writes; analyzer runs while Python owns run.lock."""
+        repository = self._repository(repository)
+        _text(description, "project description")
+        project = self._matching_repository(repository)
+        newly_created = project is None
+        if project is None:
+            reserved_id = new_id()
+            project = self.create(
+                name or Path(repository).name, description, repository, project_id=reserved_id
+            )
+            newly_created = project["project_id"] == reserved_id
+        return self._import(project, analyzer, newly_created=newly_created)
+
+    def retry_import(self, project_id, analyzer=None):
+        project = self.get(project_id)
+        if not project["repository"]:
+            raise ValueError("Relink the missing repository before retrying import.")
+        self._repository(project["repository"])
+        return self._import(project, analyzer)
+
+    def _import(self, project, analyzer, *, newly_created=False):
+        store = EngineStore(project["root"])
+        with (
+            file_lock(store.base / "project.lock", blocking=False),
+            file_lock(store.base / "run.lock", blocking=False),
+        ):
+            self._recover_import(store)
+            previous = _metadata(store)
+            job = new_id()
+            _set_metadata(
+                store,
+                import_job_id=job,
+                import_stage="analysis",
+                import_error="",
+                import_previous_status=previous.get("status", "created"),
+                status="importing",
+                import_new="1" if newly_created else previous.get("import_new", "0"),
+            )
+            with store.connect() as db:
+                db.execute(
+                    "INSERT INTO project_import_jobs VALUES(?,?,?,?,NULL,NULL,NULL)",
+                    (job, "running", "analysis", now()),
+                )
+            try:
+                if analyzer is None:
+                    raise ValueError(
+                        "Project analysis is required; retry when an analyzer is available."
+                    )
+                result = analyzer(read_project(store.root))
+                documents, metadata = self._documents(result)
+                _set_metadata(store, import_stage="publication")
+                proposals = self._publish(store, job, documents)
+                with store.connect() as db:
+                    db.execute(
+                        "UPDATE project_import_jobs SET status='ready',stage='complete',"
+                        "finished_at=?,metadata=? WHERE id=?",
+                        (now(), json.dumps({"analysis": metadata, "proposals": proposals}), job),
+                    )
+                _set_metadata(
+                    store, status="ready", import_stage="complete", import_error="", import_new="0"
+                )
+            except Exception as error:
+                message = str(error)[:2048] or type(error).__name__
+                status = "ready" if previous.get("status") == "ready" else "failed"
+                with store.connect() as db:
+                    db.execute(
+                        "UPDATE project_import_jobs SET status='failed',finished_at=?,error=? WHERE id=?",
+                        (now(), message, job),
+                    )
+                _set_metadata(store, status=status, import_stage="failed", import_error=message)
+        return self.get(project["project_id"])
+
+    def _recover_import(self, store):
+        metadata = _metadata(store)
+        if metadata.get("status") != "importing" or not metadata.get("import_job_id"):
+            return
+        job = metadata["import_job_id"]
+        _id(job)
+        with store.connect() as db:
+            row = db.execute("SELECT * FROM project_import_jobs WHERE id=?", (job,)).fetchone()
+        if row is None:
+            raise ValueError("Interrupted import has no matching durable job record.")
+        committed = row["stage"] in {"published", "complete"} or row["status"] == "ready"
+        journal = store.root / "agents/imports" / job / "publication.json"
+        if journal.exists() and not committed:
+            self._restore_publication(store, journal)
+        status = (
+            "ready" if committed or metadata.get("import_previous_status") == "ready" else "failed"
+        )
+        with store.connect() as db:
+            db.execute(
+                "UPDATE project_import_jobs SET status=?,finished_at=?,error=? WHERE id=?",
+                (
+                    "ready" if committed else "failed",
+                    now(),
+                    None if committed else "Interrupted import recovered",
+                    job,
+                ),
+            )
+        _set_metadata(
+            store,
+            status=status,
+            import_stage="complete" if committed else "recovered",
+            import_error="" if committed else "Interrupted import recovered; retry is available.",
+        )
+
+    def _restore_publication(self, store, journal):
+        value = read_json(journal, max_bytes=12_000_000)
+        if not isinstance(value, dict) or value.get("version") != 1:
+            raise ValueError("Import publication journal is invalid and was preserved.")
+        entries = value.get("entries")
+        if not isinstance(entries, list) or len(entries) > len(CONTEXT_FILES):
+            raise ValueError("Import publication journal is invalid and was preserved.")
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("file") not in CONTEXT_FILES:
+                raise ValueError("Import publication journal names an unsupported document.")
+            if any(
+                not isinstance(entry.get(key), str) or len(entry[key]) > 1_000_000
+                for key in ("old", "new")
+            ):
+                raise ValueError("Import publication journal contains invalid Markdown.")
+        for entry in reversed(entries):
+            path = store.root / "context" / entry["file"]
+            plain_path(path, file=True)
+            current = path.read_text(encoding="utf-8") if path.exists() else ""
+            if current == entry["old"]:
+                continue
+            if current != entry["new"]:
+                raise ValueError(
+                    "Context changed after interrupted import; user edits were preserved."
+                )
+            _write(path, entry["old"])
+        value["status"] = "rolled-back"
+        atomic_json(journal, value, max_bytes=12_000_000)
+        self._own(store, journal)
+
+    def _documents(self, result):
+        if not isinstance(result, dict):
+            raise ValueError("Analysis must return permitted Markdown documents.")
+        metadata = result.get("metadata", {}) if "documents" in result else {}
+        documents = result["documents"] if "documents" in result else result
+        if not isinstance(documents, dict) or not documents or set(documents) - set(CONTEXT_FILES):
+            raise ValueError("Analysis may update only the five fixed context documents.")
+        if any(not isinstance(body, str) or len(body) > 1_000_000 for body in documents.values()):
+            raise ValueError("Analysis documents must be bounded Markdown text.")
+        json.dumps(metadata, allow_nan=False)
+        return documents, metadata
+
+    def _publish(self, store, job, documents):
+        with store.connect() as db:
+            owned = dict(db.execute("SELECT path,sha256 FROM project_files"))
+        replacements, proposals = [], []
+        for filename, body in documents.items():
+            path = store.root / "context" / filename
+            plain_path(path, file=True)
+            relative = path.relative_to(store.root).as_posix()
+            current = path.read_text(encoding="utf-8") if path.exists() else ""
+            user_description = filename == "PROJECT.md" and _metadata(store).get("description")
+            if current and (owned.get(relative) != _hash(path) or user_description):
+                if current != body:
+                    proposal = store.root / "agents/imports" / job / filename
+                    _write(proposal, body)
+                    proposals.append(str(proposal.relative_to(store.root)))
+                continue
+            replacements.append((path, body, current))
+        journal = store.root / "agents/imports" / job / "publication.json"
+        publication = {
+            "version": 1,
+            "status": "pending",
+            "entries": [
+                {"file": path.name, "old": current, "new": body}
+                for path, body, current in replacements
+            ],
+        }
+        atomic_json(journal, publication, max_bytes=12_000_000)
+        self._own(store, journal)
+        try:
+            for path, body, current in replacements:
+                if path.read_text(encoding="utf-8") != current:
+                    raise ValueError("Context changed during import; user edits were preserved.")
+                _write(path, body)
+            with store.connect() as db:
+                for path, _, _ in replacements:
+                    db.execute(
+                        "INSERT OR REPLACE INTO project_files VALUES(?,?)",
+                        (path.relative_to(store.root).as_posix(), _hash(path)),
+                    )
+                db.execute("UPDATE project_import_jobs SET stage='published' WHERE id=?", (job,))
+            publication["status"] = "published"
+            atomic_json(journal, publication, max_bytes=12_000_000)
+            self._own(store, journal)
+        except Exception:
+            with store.connect() as db:
+                stage = db.execute(
+                    "SELECT stage FROM project_import_jobs WHERE id=?", (job,)
+                ).fetchone()[0]
+            if stage != "published":
+                self._restore_publication(store, journal)
+            raise
+        return proposals
+
+    def discard_import(self, project_id):
+        project = self.get(project_id)
+        store = EngineStore(project["root"])
+        with file_lock(store.base / "project.lock", blocking=False):
+            metadata = _metadata(store)
+            if project["status"] != "failed" or metadata.get("import_new") != "1":
+                raise ValueError("Only a newly created incomplete import may be discarded.")
+            with store.connect() as db:
+                files = list(db.execute("SELECT path,sha256 FROM project_files"))
+                data_added = any(
+                    db.execute(f"SELECT 1 FROM engine_{name} LIMIT 1").fetchone()
+                    for name in (
+                        "ideas",
+                        "groups",
+                        "tasks",
+                        "decisions",
+                        "runs",
+                        "reports",
+                        "attempts",
+                        "requests",
+                    )
+                )
+                tables = {
+                    row[0]
+                    for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }
+                known_tables = {"engine_meta", "project_files", "project_import_jobs"} | {
+                    "engine_" + name
+                    for name in (
+                        "ideas",
+                        "groups",
+                        "tasks",
+                        "decisions",
+                        "runs",
+                        "reports",
+                        "attempts",
+                        "requests",
+                    )
+                }
+                data_added = data_added or bool(tables - known_tables)
+            owned = dict(files)
+            internal = {
+                "agents/state/" + name
+                for name in (
+                    "application.sqlite3",
+                    "checkpoints.sqlite3",
+                    ".gitignore",
+                    "project.lock",
+                    "run.lock",
+                )
+            }
+            for path in store.root.rglob("*"):
+                if path.is_file():
+                    plain_path(path, file=True)
+                    relative = path.relative_to(store.root).as_posix()
+                    if relative not in internal and (
+                        relative not in owned or _hash(path) != owned[relative]
+                    ):
+                        data_added = True
+            checkpoints = store.base / "checkpoints.sqlite3"
+            data_added = data_added or (checkpoints.exists() and checkpoints.stat().st_size > 0)
+            for relative, digest in files:
+                path = store.root / relative
+                if not path.is_relative_to(store.root) or ".." in Path(relative).parts:
+                    raise ValueError("Discard ownership entry is outside the managed project.")
+                plain_path(path, file=True)
+                if data_added and path == store.base / "project.json":
+                    continue
+                if path.is_file() and _hash(path) == digest:
+                    path.unlink()
+            with self._connect() as db:
+                db.execute("DELETE FROM projects WHERE project_id=?", (project_id,))
+        if not data_added:
+            for filename in (
+                "application.sqlite3",
+                "checkpoints.sqlite3",
+                ".gitignore",
+                "project.lock",
+            ):
+                path = store.base / filename
+                plain_path(path, file=True)
+                path.unlink(missing_ok=True)
+        for directory in sorted(
+            (p for p in store.root.rglob("*") if p.is_dir()),
+            key=lambda p: len(p.parts),
+            reverse=True,
+        ):
+            plain_path(directory)
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+        try:
+            store.root.rmdir()
+        except OSError:
+            pass
+        return {"project_id": project_id, "root": str(store.root), "status": "discarded"}
+
+    def migrate(self, root):
+        """Copy compatible legacy history explicitly; keep the original workspace intact."""
+        root = Path(root).absolute()
+        legacy = EngineStore(root)
+        if legacy.managed:
+            return self.get(legacy.project_id)
+        try:
+            project = self.get(legacy.project_id)
+        except ValueError:
+            project = None
+        if project:
+            metadata = _metadata(EngineStore(project["root"]))
+            if metadata.get("migrated_from") != str(root):
+                raise ValueError("Existing project identity belongs to another managed project.")
+            if metadata.get("status") == "ready":
+                return project
+        with file_lock(legacy.base / "run.lock", blocking=False):
+            destination = self._root(legacy.project_id)
+            if project is None:
+                if destination.exists():
+                    raise ValueError("Migration destination already exists and was preserved.")
+                project = self.create(
+                    root.name, repository=legacy.source_root, project_id=legacy.project_id
+                )
+                if project["project_id"] != legacy.project_id:
+                    raise ValueError(
+                        "Repository is already registered to another project identity."
+                    )
+            target = EngineStore(project["root"])
+            with file_lock(target.base / "run.lock", blocking=False):
+                _set_metadata(target, migrated_from=str(root), status="migrating")
+                with target.connect() as db:
+                    owned = list(db.execute("SELECT path,sha256 FROM project_files"))
+                for name in ("checkpoints.sqlite3", "application.sqlite3"):
+                    source = legacy.base / name
+                    if not source.exists():
+                        continue
+                    plain_path(source, file=True)
+                    with NamedTemporaryFile(
+                        dir=target.base, prefix=".migration-", delete=False
+                    ) as stream:
+                        temporary = Path(stream.name)
+                    try:
+                        with (
+                            closing(sqlite3.connect(source)) as reader,
+                            closing(sqlite3.connect(temporary)) as writer,
+                        ):
+                            reader.backup(writer)
+                            if name == "application.sqlite3":
+                                writer.executescript(_PROJECT_SCHEMA)
+                                writer.executemany(
+                                    "INSERT OR IGNORE INTO project_files VALUES(?,?)", owned
+                                )
+                                values = {
+                                    "root": str(destination),
+                                    "layout": "managed",
+                                    "name": root.name,
+                                    "repository": str(legacy.source_root),
+                                    "status": "migrating",
+                                    "description": "",
+                                    "migrated_from": str(root),
+                                }
+                                writer.executemany(
+                                    "INSERT OR REPLACE INTO engine_meta VALUES(?,?)", values.items()
+                                )
+                                writer.execute(
+                                    "UPDATE engine_requests SET status='interrupted' WHERE status IN ('prepared','dispatched')"
+                                )
+                                writer.execute(
+                                    "UPDATE engine_runs SET status='interrupted',finished_at=? WHERE status IN ('running','cancel-requested')",
+                                    (now(),),
+                                )
+                                writer.execute(
+                                    "UPDATE engine_groups SET status='interrupted' WHERE status='running'"
+                                )
+                                writer.execute(
+                                    "UPDATE engine_tasks SET status='interrupted' WHERE status='running'"
+                                )
+                                writer.commit()
+                        plain_path(target.base / name, file=True)
+                        temporary.replace(target.base / name)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+                with target.connect() as db:
+                    owned_files = dict(db.execute("SELECT path,sha256 FROM project_files"))
+                sources = [
+                    (root / "context" / filename, Path("context") / filename)
+                    for filename in CONTEXT_FILES
+                ]
+                sources.extend(
+                    (root / filename, Path(filename)) for filename in ("AGENTS.md", "CLAUDE.md")
+                )
+                for source, relative in sources:
+                    plain_path(source, file=True)
+                    if not source.is_file():
+                        continue
+                    output = destination / relative
+                    plain_path(output, file=True)
+                    content = source.read_text(encoding="utf-8")
+                    if output.is_file() and output.read_text(encoding="utf-8") == content:
+                        continue
+                    if output.exists() and owned_files.get(relative.as_posix()) != _hash(output):
+                        output = destination / "agents/migration/proposals" / relative
+                    _write(output, content)
+                    with target.connect() as db:
+                        db.execute("DELETE FROM project_files WHERE path=?", (relative.as_posix(),))
+                old_context = root / "context"
+                plain_path(old_context)
+                if old_context.is_dir():
+                    for source in old_context.rglob("*"):
+                        plain_path(source, file=source.is_file())
+                        if (
+                            source.is_file()
+                            and source.relative_to(old_context).as_posix() not in CONTEXT_FILES
+                        ):
+                            output = (
+                                destination
+                                / "agents/migration/context"
+                                / source.relative_to(old_context)
+                            )
+                            if not output.exists():
+                                _write(output, source.read_bytes())
+                _set_metadata(target, status="ready")
+        return self.get(legacy.project_id)
