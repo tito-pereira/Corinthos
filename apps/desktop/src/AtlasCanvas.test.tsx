@@ -83,4 +83,21 @@ describe("Atlas grid and interaction", () => {
     await act(async () => button("Recenter Atlas").click());
     expect(Number(viewport.getAttribute("data-zoom"))).toBeGreaterThanOrEqual(0.45);
   });
+  it("does not retain a drag when the pointer leaves and releases before the movement threshold", async () => {
+    await render();
+    const viewport = host.querySelector("[data-atlas-viewport]")!;
+    const tile = button("Open slot 1");
+    let captured: Element | null = null;
+    tile.setPointerCapture = () => { captured = tile; };
+    tile.hasPointerCapture = () => captured === tile;
+    tile.releasePointerCapture = () => { captured = null; };
+    const before = host.querySelector<HTMLElement>("[data-atlas-world]")!.style.transform;
+    await act(async () => {
+      pointer(tile, "pointerdown", 100, 100);
+      pointer(captured || document.body, "pointerup", 102, 102);
+      pointer(viewport, "pointermove", 170, 140);
+    });
+    expect(host.querySelector<HTMLElement>("[data-atlas-world]")!.style.transform).toBe(before);
+    expect(callbacks.onSelectSlot).not.toHaveBeenCalled();
+  });
 });

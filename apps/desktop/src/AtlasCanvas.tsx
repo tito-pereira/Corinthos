@@ -20,7 +20,7 @@ const clampZoom = (value: number) => Math.min(1.6, Math.max(0.45, value));
 export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMain, onSelectProject, onSelectSlot }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 30, zoom: 0.9 });
-  const drag = useRef<{ id: number; startX: number; startY: number; x: number; y: number; moved: boolean } | null>(null);
+  const drag = useRef<{ id: number; startX: number; startY: number; x: number; y: number; moved: boolean; captureTarget: Element } | null>(null);
   const suppressClick = useRef(false);
   const [dragging, setDragging] = useState(false);
   const level = unlockedLevel(projects);
@@ -64,21 +64,24 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
   function beginDrag(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || (event.target as Element).closest("[data-atlas-control]")) return;
     suppressClick.current = false;
-    drag.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x: camera.x, y: camera.y, moved: false };
+    const captureTarget = event.target as Element;
+    drag.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x: camera.x, y: camera.y, moved: false, captureTarget };
+    captureTarget.setPointerCapture?.(event.pointerId);
   }
   function moveDrag(event: ReactPointerEvent<HTMLDivElement>) {
     const current = drag.current;
     if (!current || current.id !== event.pointerId) return;
     const dx = event.clientX - current.startX, dy = event.clientY - current.startY;
     if (!current.moved && Math.hypot(dx, dy) < 6) return;
-    if (!current.moved) { current.moved = true; setDragging(true); event.currentTarget.setPointerCapture?.(event.pointerId); }
+    if (!current.moved) { current.moved = true; setDragging(true); }
     setCamera(previous => ({ ...previous, x: current.x + dx, y: current.y + dy }));
   }
   function endDrag(event: ReactPointerEvent<HTMLDivElement>) {
     if (drag.current?.id !== event.pointerId) return;
-    suppressClick.current = drag.current.moved;
+    const current = drag.current;
+    suppressClick.current = current.moved || Math.hypot(event.clientX - current.startX, event.clientY - current.startY) >= 6;
     drag.current = null; setDragging(false);
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (current.captureTarget.hasPointerCapture?.(event.pointerId)) current.captureTarget.releasePointerCapture(event.pointerId);
   }
   function select(action: () => void) { if (!suppressClick.current) action(); }
   function zoomBy(factor: number) {
@@ -90,7 +93,7 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
 
   return <div ref={viewport} className={`atlas-canvas ${styles.viewport} ${dragging ? styles.dragging : ""}`} data-atlas-viewport data-zoom={camera.zoom}
     role="region" aria-label="Atlas project world" aria-describedby="atlas-instructions" tabIndex={0}
-    onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+    onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}
     onKeyDown={event => {
       if (event.key === "Enter" || event.key === " ") suppressClick.current = false;
       if (event.target !== event.currentTarget) return;

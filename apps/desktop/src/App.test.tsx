@@ -44,6 +44,25 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   await click(action);
 }
 describe("project GUI and Definitions",()=>{
+  it("reports a conversation failure owned by the selected project tile",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.conversation.open" && args.params.project)throw new Error("Project context unreadable");
+      return normalInvoke(command,args);
+    });
+    await render();await click("Open project Project11");
+    expect(host.querySelector(".error-banner")?.textContent).toContain("Project context unreadable");
+  });
+  it("keeps Main selected when an earlier project tile open finishes late",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.open"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
+    await render();await click("Open project Project11");await click("Main");
+    expect(host.querySelector("[data-page=main]")).not.toBeNull();
+    await act(async()=>{finish({ok:true,value:project});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[data-page=main]")).not.toBeNull();
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.conversation.open").every(call=>call[1]?.params.project===null)).toBe(true);
+  });
   it("hides project transcript after access is lost while keeping owned cancellation",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{

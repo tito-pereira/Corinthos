@@ -408,12 +408,21 @@ export function App() {
   }
   async function resume(entry: Recent) {
     if(!hasProjectAccess())return;
+    let navigation = ++navigationGeneration.current;
     if (entry.status === "failed" || entry.import_error) {
       setShowRecent(false); setImportRecovery({project: entry, error: entry.import_error || "Import incomplete."});
       return;
     }
-    try { const selected = await bridge.openProject(entry.root); await readRecents(); await selectProject(selected); }
-    catch (failure) { setError(errorText(failure)); }
+    try {
+      const selected = await bridge.openProject(entry.root);
+      if (!mounted.current || navigation !== navigationGeneration.current || !hasProjectAccess()) return;
+      await readRecents();
+      if (mounted.current && navigation === navigationGeneration.current && hasProjectAccess()) {
+        const selection = selectProject(selected);
+        navigation = navigationGeneration.current;
+        await selection;
+      }
+    } catch (failure) { if (mounted.current && navigation === navigationGeneration.current) setError(errorText(failure)); }
   }
   function chooseSlot(slot: number) {
     if (!hasProjectAccess()) return;
