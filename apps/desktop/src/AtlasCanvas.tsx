@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { ProjectRef } from "./bridge";
-import { ATLAS_CAPACITY, ATLAS_CELLS, projectPoint, unlockedLevel, type AtlasProject } from "./atlasModel";
+import { ATLAS_CAPACITY, ATLAS_CELLS, ATLAS_MAX_LEVEL, projectPoint, unlockedLevel, type AtlasProject } from "./atlasModel";
 import centralTile from "./assets/atlas/central-tile.png";
 import openSlot from "./assets/atlas/open-slot.png";
 import projectTile from "./assets/atlas/project-tile.png";
@@ -12,7 +11,7 @@ interface Props {
   selectedProjectId: string | null;
   disabled: boolean;
   onSelectMain: () => void;
-  onSelectProject: (project: ProjectRef) => void;
+  onSelectProject: (project: AtlasProject) => void;
   onSelectSlot: (slot: number) => void;
 }
 interface Camera { x: number; y: number; zoom: number }
@@ -21,14 +20,13 @@ const clampZoom = (value: number) => Math.min(1.6, Math.max(0.45, value));
 export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMain, onSelectProject, onSelectSlot }: Props) {
   const viewport = useRef<HTMLDivElement>(null);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 30, zoom: 0.9 });
-  const cameraRef = useRef(camera); cameraRef.current = camera;
   const drag = useRef<{ id: number; startX: number; startY: number; x: number; y: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const [dragging, setDragging] = useState(false);
   const level = unlockedLevel(projects);
   const occupied = new Map(projects.filter(project => project.atlas_slot !== null).map(project => [project.atlas_slot!, project]));
   const visible = ATLAS_CELLS.filter(cell => cell.level <= level || occupied.has(cell.slot));
-  const signature = visible.map(cell => cell.slot).join(",");
+  const visibleSlotSignature = visible.map(cell => cell.slot).join(",");
   const free = visible.filter(cell => !occupied.has(cell.slot)).length;
 
   function recenter() {
@@ -44,7 +42,7 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
     setCamera({ x: -(minX + maxX) / 2 * zoom, y: -(minY + maxY) / 2 * zoom, zoom });
   }
 
-  useEffect(() => { recenter(); }, [signature]); // A newly unlocked ring should start in view.
+  useEffect(() => { recenter(); }, [visibleSlotSignature]);
   useEffect(() => {
     const node = viewport.current;
     if (!node) return;
@@ -66,7 +64,7 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
   function beginDrag(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || (event.target as Element).closest("[data-atlas-control]")) return;
     suppressClick.current = false;
-    drag.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x: cameraRef.current.x, y: cameraRef.current.y, moved: false };
+    drag.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x: camera.x, y: camera.y, moved: false };
   }
   function moveDrag(event: ReactPointerEvent<HTMLDivElement>) {
     const current = drag.current;
@@ -83,7 +81,12 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
   function select(action: () => void) { if (!suppressClick.current) action(); }
-  function zoomBy(factor: number) { setCamera(previous => ({ ...previous, zoom: clampZoom(previous.zoom * factor) })); }
+  function zoomBy(factor: number) {
+    setCamera(previous => {
+      const zoom = clampZoom(previous.zoom * factor);
+      return zoom === previous.zoom ? previous : { ...previous, zoom };
+    });
+  }
 
   return <div ref={viewport} className={`atlas-canvas ${styles.viewport} ${dragging ? styles.dragging : ""}`} data-atlas-viewport data-zoom={camera.zoom}
     role="region" aria-label="Atlas project world" aria-describedby="atlas-instructions" tabIndex={0}
@@ -121,7 +124,7 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
         </div>;
       })}
     </div>
-    <div className={styles.legend}><p id="atlas-instructions">Drag to explore <span>·</span> Scroll to zoom</p><p>{free ? `${free} open ${free === 1 ? "slot" : "slots"}` : "Atlas is full"} <span>·</span> Level {level} of 4</p></div>
+    <div className={styles.legend}><p id="atlas-instructions">Drag to explore <span>·</span> Scroll to zoom</p><p>{free ? `${free} open ${free === 1 ? "slot" : "slots"}` : "Atlas is full"} <span>·</span> Level {level} of {ATLAS_MAX_LEVEL}</p></div>
     <div className={styles.controls} data-atlas-control aria-label="Atlas view controls">
       <button type="button" aria-label="Zoom out" disabled={camera.zoom <= 0.45} onClick={() => zoomBy(1 / 1.2)}>−</button>
       <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>

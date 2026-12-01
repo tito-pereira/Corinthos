@@ -5,7 +5,7 @@ import { ConversationView } from "./ConversationView";
 import { ProductUpdate } from "./ProductUpdate";
 import { Definitions } from "./Definitions";
 import { AtlasCanvas } from "./AtlasCanvas";
-import type { AtlasProject } from "./atlasModel";
+import { ATLAS_CAPACITY, type AtlasProject } from "./atlasModel";
 import reference from "./assets/atlas/wordmark.png";
 
 const active = (status?: string) => status === "STARTING" || status === "RUNNING";
@@ -419,6 +419,7 @@ export function App() {
     if (!hasProjectAccess()) return;
     setSelectedSlot(slot); setError(""); setModal("slot");
   }
+  function goMain() { void selectProject(null).catch(failure => setError(errorText(failure))); }
   async function send(message: string) {
     const origin = state.current.conversations[currentConversation];
     if (!origin || !provider || !hasProjectAccess() || !providerSettings?.execution_allowed) { setError("Connect an eligible provider with available allowance in Definitions first."); return; }
@@ -565,11 +566,11 @@ export function App() {
   })}</div>;
 
   return <><div className="app-shell" inert={modal !== null} data-gui-ready={ready ? "true" : "false"} data-page={showDefinitions ? "definitions" : project ? "project" : "main"}>
-    <header className="atlas-header"><button className="brand" aria-label="Main page" onClick={() => void selectProject(null).catch(failure => setError(errorText(failure)))}><img src={reference} alt="Corinthos" /></button><span className="atlas-identity">ATLAS</span></header>
+    <header className="atlas-header"><button className="brand" aria-label="Main page" onClick={goMain}><img src={reference} alt="Corinthos" /></button><span className="atlas-identity">ATLAS</span></header>
     <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))} onUpdate={()=>{setError("");setModal("update");}}/> : <>
-      <div className="atlas-scene"><AtlasCanvas projects={recent} selectedProjectId={project?.project_id || null} disabled={!projectAccess} onSelectMain={() => void selectProject(null).catch(failure => setError(errorText(failure)))} onSelectProject={selected => {const entry=recent.find(item=>item.project_id===selected.project_id);if(entry)void resume(entry);}} onSelectSlot={chooseSlot}/></div>
+      <div className="atlas-scene"><AtlasCanvas projects={recent} selectedProjectId={project?.project_id || null} disabled={!projectAccess} onSelectMain={goMain} onSelectProject={selected => void resume(selected)} onSelectSlot={chooseSlot}/></div>
       <section className="atlas-project-panel" aria-label={project ? "Project navigation" : "Atlas navigation"}>
-        {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={() => void selectProject(null).catch(failure => setError(errorText(failure)))}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count">{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / 48 projects</span></p><button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!projectAccess || picking}>Resume Project</button></>}
+        {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={goMain}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count">{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / {ATLAS_CAPACITY} projects</span></p><button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!projectAccess || picking}>Resume Project</button></>}
         {recent.some(entry=>entry.atlas_slot===null) && <p className="destination">Existing projects outside the Atlas remain in the project list.<button type="button" onClick={()=>setShowRecent(value=>!value)} disabled={!projectAccess}>Existing projects</button></p>}
         {showRecent && <div className="recents" role="group" aria-label="All projects">{recent.map((entry, index) => <button key={entry.root + index} disabled={!entry.available || !projectAccess} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{!entry.available ? "Unavailable — choose another folder" : entry.import_error || entry.status === "failed" ? "Import incomplete" : entry.atlas_slot===null ? "Outside Atlas capacity" : entry.root}</small></button>)}<button className="choose-other" disabled={!projectAccess || picking} onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
       </section>
