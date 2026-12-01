@@ -17,7 +17,7 @@ export function Definitions({settings,provider,ready,operation,saving,error,onSe
   const [darkMode,setDarkMode] = useState(false);
   const current = settings?.selected_provider === provider ? settings : null;
   const pending = operation?.status === "STARTING" || operation?.status === "RUNNING";
-  const connected = current?.account.state === "paid" || current?.account.state === "ineligible";
+  const modelSettings = current && (current.account.state === "paid" || current.account.state === "ineligible") ? current : null;
   const installed = settings?.providers.find(item=>item.provider===provider);
   return <section className="definitions" aria-labelledby="definitions-title">
     <header className="definitions-header"><button onClick={onBack}>Back</button><h1 id="definitions-title">Definitions</h1><button onClick={onUpdate}>Update</button></header>
@@ -34,10 +34,10 @@ export function Definitions({settings,provider,ready,operation,saving,error,onSe
       {current?.project_access && !current.execution_allowed && <p className="destination">Provider allowance is exhausted or unavailable. Refresh before starting work.</p>}
       <div className="button-row provider-controls"><button disabled={!ready || !provider || pending} onClick={onConnect}>Connect</button><button disabled={!ready || !provider || pending} onClick={onRefresh}>Refresh</button><button disabled={!ready || !current || pending} onClick={onDisconnect}>Disconnect</button></div>
       {operation && <div className="provider-operation" role="status"><p>{operation.phase}{operation.error?` · ${operation.error}`:""}</p>{pending && <button onClick={onCancel}>Cancel connection</button>}</div>}
-      {connected && <div className="model-tiers">{tiers.map(tier=>{
-        const selected = current!.tiers[tier].model;
-        const missing = selected && !current!.models.some(model=>model.id===selected);
-        return <label key={tier}>{tier}<select aria-label={`${tier} model`} value={selected || ""} disabled={!ready || pending || saving || !current!.models.length} onChange={event=>onModel(tier,event.target.value)}><option value="" disabled>Select model</option>{missing && <option value={selected!} disabled>{selected} (unavailable)</option>}{current!.models.map(model=><option key={model.id} value={model.id}>{model.label}{current!.tiers[tier].recommended_model===model.id?" (recommended)":""}</option>)}</select>{missing && <small>Select an available model before starting work.</small>}</label>;
+      {modelSettings && <div className="model-tiers">{tiers.map(tier=>{
+        const selected = modelSettings.tiers[tier].model;
+        const missing = selected && !modelSettings.models.some(model=>model.id===selected);
+        return <label key={tier}>{tier}<select aria-label={`${tier} model`} value={selected || ""} disabled={!ready || pending || saving || !modelSettings.models.length} onChange={event=>onModel(tier,event.target.value)}><option value="" disabled>Select model</option>{missing && selected && <option value={selected} disabled>{selected} (unavailable)</option>}{modelSettings.models.map(model=><option key={model.id} value={model.id}>{model.label}{modelSettings.tiers[tier].recommended_model===model.id?" (recommended)":""}</option>)}</select>{missing && <small>Select an available model before starting work.</small>}</label>;
       })}</div>}
       <div className="definition-path"><button disabled={!ready || !provider || pending} onClick={onSelectPath}>Select Path</button></div>
     </section>

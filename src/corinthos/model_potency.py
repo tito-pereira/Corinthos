@@ -3,9 +3,9 @@
 
 import re
 
-from corinthos.provider_settings import PROVIDERS, ProviderSettings
+from corinthos.provider_settings import PROVIDERS, TIERS, ProviderSettings
 
-_TIERS = {"High", "Medium", "Low"}
+_TIERS = set(TIERS)
 
 
 def model_selection(root, stage, profile, provider="command", skill=None):

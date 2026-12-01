@@ -65,3 +65,41 @@ def test_explicit_native_path_is_validated_and_identity_changes(tmp_path):
     script.write_text("not a native entrypoint")
     with pytest.raises(ValueError, match="native"):
         discover("codex", str(script))
+
+
+@pytest.mark.parametrize("entrypoint_kind", ["native", "javascript", "node"])
+def test_discovery_identity_changes_when_a_command_file_is_replaced(
+    tmp_path, monkeypatch, entrypoint_kind
+):
+    import subprocess
+
+    prefix = tmp_path / "tools"
+    prefix.mkdir()
+    node = prefix / ("node.exe" if os.name == "nt" else "node")
+    node.write_bytes(b"native runtime fixture")
+    node.chmod(0o700)
+    native = prefix / ("codex.exe" if os.name == "nt" else "codex")
+    native.write_bytes(b"native provider fixture")
+    native.chmod(0o700)
+    script = prefix / "gemini.js"
+    script.write_text("throw new Error('discovery must never execute this fixture');")
+    monkeypatch.setenv("PATH", str(prefix))
+
+    def forbid_execution(*args, **kwargs):
+        pytest.fail("Discovery must inspect files without launching them.")
+
+    monkeypatch.setattr(subprocess, "Popen", forbid_execution)
+    provider, entrypoint = ("codex", native) if entrypoint_kind == "native" else ("gemini", script)
+    first = discover(provider, str(entrypoint))
+    target = node if entrypoint_kind == "node" else entrypoint
+    original = target.stat()
+    replacement = prefix / "replacement"
+    replacement.write_bytes(target.read_bytes() + b"\nreplacement changes the stat identity")
+    replacement.chmod(0o700)
+    replacement.replace(target)
+
+    second = discover(provider, str(entrypoint))
+    assert target.stat().st_size != original.st_size
+    assert first["installed"] and second["installed"]
+    assert first["command"] == second["command"]
+    assert first["identity"] != second["identity"]

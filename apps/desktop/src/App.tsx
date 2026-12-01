@@ -99,10 +99,10 @@ export function App() {
   const executionAllowed=projectAccess && Boolean(providerSettings?.execution_allowed);
   const providerOperation=operations[providerOperationId];
   const providerPending=providerRequesting || active(providerOperation?.status);
-  function applyProviderSettings(value:ProviderSettingsSnapshot|null,adopt=false,initial=false) {
+  function applyProviderSettings(value:ProviderSettingsSnapshot|null,adopt?:"selected_provider"|"preferred_provider") {
     accessState.current.settings=value;
     setProviderSettings(value);
-    if(adopt && value){const selected=(initial?value.preferred_provider:value.selected_provider)||"";accessState.current.provider=selected;setProvider(selected);}
+    if(adopt && value){const selected=value[adopt]||"";accessState.current.provider=selected;setProvider(selected);}
   }
   function chooseProvider(value:string) {
     providerRequest.current++;
@@ -111,10 +111,10 @@ export function App() {
     setProvider(value);setError("");setProviderOperationId("");
     if(providerOperation && active(providerOperation.status)) void cancelProviderOperation(providerOperation.operation_id);
   }
-  async function loadProviderSettings(request=providerRequest.current,adopt=false,initial=false) {
+  async function loadProviderSettings(request=providerRequest.current,adopt?:"selected_provider"|"preferred_provider") {
     const value=await bridge.providerSettings();
     if(!mounted.current || request!==providerRequest.current)return null;
-    applyProviderSettings(value,adopt,initial);
+    applyProviderSettings(value,adopt);
     return value;
   }
   async function trackProviderOperation(value:GuiOperation) {
@@ -126,7 +126,7 @@ export function App() {
     accessState.current.checking=false;
     setProviderRequesting(true);
     try {
-      const settings=await loadProviderSettings(request,true);
+      const settings=await loadProviderSettings(request,"selected_provider");
       if(!mounted.current || request!==providerRequest.current)return;
       if(value.status==="FAILED")setError(value.error || "Provider connection failed.");
       if(settings?.project_access)await readRecents();
@@ -143,8 +143,9 @@ export function App() {
     providerStarting.current=true;setProviderRequesting(true);accessState.current.checking=true;setError("");
     try {
       const op=await (login?bridge.providerConnect(selected,executable):bridge.providerRefresh(selected));
-      providerOrigins.current[op.operation_id]=request;rememberOperation(op);
+      rememberOperation(op);
       if(!mounted.current || request!==providerRequest.current){if(active(op.status))await cancelProviderOperation(op.operation_id);return;}
+      providerOrigins.current[op.operation_id]=request;
       setProviderOperationId(op.operation_id);
       if(!active(op.status))await trackProviderOperation(op);
     } catch(failure){if(mounted.current && request===providerRequest.current){accessState.current.checking=false;applyProviderSettings(null);setError(errorText(failure));}}
@@ -267,7 +268,7 @@ export function App() {
       setBackend(value);
       if (value.connection === "ready") {
         const request=++providerRequest.current;
-        const settings=await loadProviderSettings(request,true,true);
+        const settings=await loadProviderSettings(request,"preferred_provider");
         if(settings?.operation_id){
           const op=await bridge.operation(settings.operation_id);
           if(!mounted.current || request!==providerRequest.current)return;

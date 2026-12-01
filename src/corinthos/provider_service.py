@@ -87,11 +87,16 @@ def _installed(provider, record):
         }
 
 
+def _allowance_allowed(provider, observed):
+    allowance = observed["ordinary_usage_allowed"]
+    return allowance is True if provider == "codex" else allowance is not False
+
+
 def get():
     settings = ProviderSettings()
     value = settings.read()
     selected = value["selected_provider"] or value["preferred_provider"]
-    account = settings.access(selected)
+    account = settings.access_from_snapshot(value, selected)
     installed = {name: _installed(name, record) for name, record in value["providers"].items()}
     record = value["providers"][selected] if selected else None
     observed = record["observation"] if record else None
@@ -131,8 +136,7 @@ def get():
         "project_access": account["project_access"],
         "execution_allowed": account["project_access"]
         and bool(observed)
-        and observed["ordinary_usage_allowed"] is not False
-        and (selected != "codex" or observed["ordinary_usage_allowed"] is True),
+        and _allowance_allowed(selected, observed),
         "models": models,
         "tiers": {
             tier: {
@@ -247,9 +251,7 @@ def require_dispatch(provider=None, binding=None):
     ):
         raise IntegrityError("The provider account connection changed. Start a new run.")
     observed = value["providers"][access["provider"]]["observation"]
-    if observed["ordinary_usage_allowed"] is False or (
-        access["provider"] == "codex" and observed["ordinary_usage_allowed"] is not True
-    ):
+    if not _allowance_allowed(access["provider"], observed):
         raise IntegrityError(
             "The provider allowance is exhausted or could not be verified. Refresh the connection."
         )
@@ -343,8 +345,6 @@ def perform(identity, op):
     if info["identity"] != payload["identity"]:
         raise IntegrityError("The provider executable changed during connection.")
     directory = settings.catalog.home / "cache/provider-connections" / provider
-    from corinthos.filesystem import plain_path
-
     plain_path(directory)
     directory.mkdir(parents=True, exist_ok=True)
 

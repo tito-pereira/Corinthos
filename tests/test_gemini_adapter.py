@@ -171,3 +171,69 @@ def test_gemini_cancellation_releases_the_native_connection(tmp_path):
         gemini.complete(
             command, "task", tmp_path, "available-pro", cancelled=lambda: True, timeout=5
         )
+
+
+def test_gemini_active_turn_cancellation_sends_session_cancel_and_reaps_peer(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    active = tmp_path / "active-turn"
+    command, log = native(tmp_path)
+    script = Path(command[1])
+    script.write_text(
+        script.read_text()
+        .replace(
+            "  text = params['prompt'][0]['text']",
+            "  text = params['prompt'][0]['text']\n"
+            "  if text != '/about':\n"
+            f"   Path({str(active)!r}).touch()\n"
+            "   continue",
+        )
+        .replace(
+            " elif method == 'session/set_model':",
+            " elif method == 'session/cancel':\n  continue\n elif method == 'session/set_model':",
+        )
+        + "\nimport time\ntime.sleep(30)\n"
+    )
+    peers, sent = [], []
+    original_peer = gemini.JsonPeer
+
+    class RecordingPeer(original_peer):
+        def __enter__(self):
+            peer = super().__enter__()
+            peers.append(peer)
+            return peer
+
+        def send(self, value):
+            super().send(value)
+            sent.append(value)
+
+    monkeypatch.setattr(gemini, "JsonPeer", RecordingPeer)
+    try:
+        with pytest.raises(CancelledError):
+            gemini.complete(
+                command,
+                "A running task to cancel",
+                tmp_path,
+                "available-pro",
+                cancelled=active.is_file,
+                timeout=5,
+            )
+        assert active.is_file(), "Cancellation must occur after the native prompt starts."
+        assert [
+            frame["params"]["prompt"]
+            for frame in frames(log)
+            if frame["method"] == "session/prompt"
+        ] == [[{"type": "text", "text": "A running task to cancel"}]]
+        assert sent[-1] == {
+            "jsonrpc": "2.0",
+            "method": "session/cancel",
+            "params": {"sessionId": "s1"},
+        }
+        assert len(peers) == 1 and peers[0].managed.process.poll() is not None
+        assert not peers[0]._reader.is_alive()
+    finally:
+        for peer in peers:
+            if peer.managed.process.poll() is None:
+                peer.managed.process.kill()
+            peer.managed.process.wait(timeout=3)
+            peer.managed.finish()

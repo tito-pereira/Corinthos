@@ -171,3 +171,72 @@ def test_account_switch_during_admission_cannot_mix_proof_with_new_connection(
     monkeypatch.setattr(ProviderSettings, "require_access", switched)
     with pytest.raises(IntegrityError, match="connection changed"):
         provider_service.require_dispatch("codex")
+
+
+@pytest.mark.parametrize("next_provider", ["codex", "gemini"])
+def test_settings_dto_keeps_one_snapshot_when_connection_changes_after_read(
+    connection, monkeypatch, next_provider
+):
+    settings = ProviderSettings()
+    generation = settings.select("codex", "/native/provider", "verified-binary")["generation"]
+    settings.observe(
+        "codex", generation, paid(usage=[{"label": "Original window", "used_percent": 20}])
+    )
+    settings.set_tier("codex", "High", "account-model", generation=generation)
+    original = ProviderSettings.read
+    replacement = None
+
+    def switch_after_read(current):
+        nonlocal replacement
+        snapshot = original(current)
+        if replacement is None:
+            replacement = current.select(next_provider, "/native/provider", "verified-binary")[
+                "generation"
+            ]
+            current.observe(
+                next_provider,
+                replacement,
+                paid(
+                    plan="team",
+                    models=[{"id": "replacement-model", "is_default": True}],
+                    ordinary_usage_allowed=False,
+                ),
+            )
+            current.set_tier(next_provider, "High", "replacement-model", generation=replacement)
+        return snapshot
+
+    monkeypatch.setattr(ProviderSettings, "read", switch_after_read)
+    value = provider_service.get()
+    assert value["account"]["generation"] == value["generation"] == generation
+    assert value["selected_provider"] == value["account"]["provider"] == "codex"
+    assert value["preferred_provider"] == "codex"
+    assert value["account"]["plan"] == "pro"
+    assert value["project_access"] and value["execution_allowed"]
+    assert [model["id"] for model in value["models"]] == ["account-model"]
+    assert value["tiers"]["High"]["model"] == "account-model"
+    assert value["usage"][0]["label"] == "Original window"
+
+    refreshed = provider_service.get()
+    assert refreshed["account"]["generation"] == refreshed["generation"] == replacement
+    assert refreshed["selected_provider"] == refreshed["account"]["provider"] == next_provider
+    assert refreshed["account"]["plan"] == "team"
+    assert [model["id"] for model in refreshed["models"]] == ["replacement-model"]
+    assert refreshed["tiers"]["High"]["model"] == "replacement-model"
+    assert refreshed["project_access"] and not refreshed["execution_allowed"]
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "gemini", "grok"])
+@pytest.mark.parametrize("allowance", [True, False, None])
+def test_settings_and_dispatch_agree_on_provider_allowance(connection, provider, allowance):
+    settings = ProviderSettings()
+    generation = settings.select(provider, "/native/provider", "verified-binary")["generation"]
+    settings.observe(provider, generation, paid(ordinary_usage_allowed=allowance))
+    permitted = allowance is True if provider == "codex" else allowance is not False
+    value = provider_service.get()
+    assert value["project_access"]
+    assert value["execution_allowed"] is permitted
+    if permitted:
+        assert provider_service.require_dispatch(provider)["generation"] == generation
+    else:
+        with pytest.raises(IntegrityError, match="allowance"):
+            provider_service.require_dispatch(provider)

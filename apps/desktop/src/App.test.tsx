@@ -180,6 +180,24 @@ describe("project GUI and Definitions",()=>{
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("allowance");
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
   });
+  it("keeps selected groups from dispatching when paid access has no execution allowance",async()=>{
+    settings={...settings,execution_allowed:false};
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.summary")return{ok:true,value:{kind:"tasks",empty:false,items:["First group"],groups:[{id:"first",title:"First group",status:"pending"}],next_cursor:null}};
+      return normalInvoke(command,args);
+    });
+    await render();expect(button("Resume Project").disabled).toBe(false);
+    await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    const group=host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!;
+    expect(group.disabled).toBe(false);
+    await act(async()=>group.click());
+    expect(group.checked).toBe(true);
+    expect(button("Execute selected groups").disabled).toBe(true);
+    await click("Execute selected groups");
+    expect(group.checked).toBe(true);
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
+  });
   it("collects an import description and retains recoverable failures",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     const failed={...project,status:"failed",import_error:"Analysis unavailable"};

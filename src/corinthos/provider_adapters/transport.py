@@ -121,7 +121,7 @@ class JsonPeer:
                     raise ValueError("Native provider protocol exceeded its output limit.")
                 try:
                     value = json.loads(raw)
-                except (ValueError, UnicodeError) as error:
+                except ValueError as error:
                     raise ValueError("The native provider returned invalid JSON.") from error
                 if not isinstance(value, dict):
                     raise ValueError("The native provider returned an invalid JSON frame.")

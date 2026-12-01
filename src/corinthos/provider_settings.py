@@ -298,7 +298,11 @@ class ProviderSettings:
         return self._change(apply)
 
     def access(self, provider=None, *, now=None):
-        value = self.read()
+        return self.access_from_snapshot(self.read(), provider, now=now)
+
+    @staticmethod
+    def access_from_snapshot(value, provider=None, *, now=None):
+        """Describe account access from an already validated settings snapshot."""
         selected = value["selected_provider"]
         if provider is not None:
             _provider(provider)
