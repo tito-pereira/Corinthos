@@ -30,6 +30,16 @@ Compound Engineering completed full review `20261201-155517-a0ddbab5` against so
 
 Additional regression proof protects a manual model choice from an overlapping initial recommendation and preserves inherited GUI-worker ownership during verification. The prior review receipt remains a record of the reviewed snapshot; it is not rewritten as a review of later fixes.
 
+Final post-fix checks passed **458 Python tests with 5 platform skips**, **53 frontend tests**, TypeScript/Vite production build, Ruff lint/format and all **23 native bridge tests**. The additional skips cover the actual POSIX guardian contract; simulated guardian and real Windows process-tree checks passed.
+
+## Local distribution
+
+The production Windows desktop and private CPython **3.14.10** engine were built from `df5b510` and installed successfully in User scope. Setup reached **100%**, including the previous 95% failure point. The installed marker is **345,126 bytes** with **4,772 inventory entries**; the corrected marker bound accepts this complete inventory.
+
+All **54 installed Python source files** match the maintained source after newline normalization. Installed runtime/Update admission, normal sidecar handshake/settings/version/shutdown and CLI version checks pass. Normal saved Windows environment discovery finds the expected Codex binary. First launch remains neutral, with no preferred provider. No live provider call was made during installed verification.
+
+The separate manual copy contains **99 verified manifest-owned files**. Its existing environment and unowned contents were preserved, with backups retained outside the copy. Neither the manual export nor its manifest contains credentials or runtime/project state.
+
 ## Codex live acceptance
 
 The actual installed Codex **0.167.0** client automatically resolved to its packaged native executable. Native account inspection reported an eligible paid plan, ten models, one usage window and ordinary usage permission. No credentials were copied or inspected by Corinthos.
