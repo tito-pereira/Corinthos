@@ -117,7 +117,7 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
           data-atlas-slot={project ? undefined : cell.slot} data-atlas-project={project?.project_id}
           aria-label={project ? `Open project ${project.name}` : `Open slot ${cell.slot + 1}`}
           aria-pressed={project ? selected : undefined} disabled={disabled || (project !== undefined && !project.available)}
-          title={project && !project.available ? `${project.name}: project unavailable` : project?.description || "Create or import a project"}
+          title={project && !project.available ? `${project.name}: project unavailable` : project?.description ? project.description + (project.description_truncated ? "…" : "") : "Create or import a project"}
           onClick={() => select(() => project ? onSelectProject(project) : onSelectSlot(cell.slot))} />
           <img src={project ? projectTile : openSlot} alt="" draggable={false} />
           <span className={styles.tileLabel}><strong>{project?.name || "Open slot"}</strong><small>{project ? (!project.available ? "Unavailable" : project.status === "failed" ? "Import incomplete" : selected ? "Selected" : "Project") : "Create / Import"}</small></span>

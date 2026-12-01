@@ -127,6 +127,19 @@ def test_gui_atlas_exposes_all_projects_and_preserves_known_legacy(catalog, tmp_
     assert len(gui.projects()["projects"]) == 10
 
 
+def test_atlas_previews_valid_unicode_description_without_changing_project(catalog):
+    description = "\U0001f600" * 4000
+    created = catalog.create("Unicode project", description)
+    page = gui.atlas()
+    assert len(json.dumps(page).encode()) <= 48000
+    assert len(page["projects"]) == 1
+    view = page["projects"][0]
+    assert view["project_id"] == created["project_id"]
+    assert view["description_truncated"] is True
+    assert description.startswith(view["description"])
+    assert catalog.get(created["project_id"])["description"] == description
+
+
 def test_legacy_projects_and_cells_survive_recents_churn_and_missing_sources(catalog, tmp_path):
     legacy = [
         {

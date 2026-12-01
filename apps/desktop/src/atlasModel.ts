@@ -3,7 +3,7 @@ import type { ProjectRef } from "./bridge";
 
 export const ATLAS_CAPACITY = 48;
 export const ATLAS_MAX_LEVEL = 4;
-export interface AtlasProject extends ProjectRef { available: boolean; atlas_slot: number | null }
+export interface AtlasProject extends ProjectRef { available: boolean; atlas_slot: number | null; description_truncated?: boolean }
 export interface AtlasSnapshot { projects: AtlasProject[]; base: string; capacity: number }
 export interface AtlasCell { slot: number; column: number; row: number; level: number }
 

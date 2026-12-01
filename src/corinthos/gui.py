@@ -199,7 +199,15 @@ def atlas(cursor=0):
                 "status": "unavailable",
                 "available": False,
             }
-        entries.append({**value, "atlas_slot": row["atlas_slot"]})
+        description = value.get("description", "")
+        entries.append(
+            {
+                **value,
+                "description": description[:512],
+                "description_truncated": len(description) > 512,
+                "atlas_slot": row["atlas_slot"],
+            }
+        )
         result["next_cursor"] = index + 1 if index + 1 < total else None
         if len(json.dumps(result).encode()) > 48000:
             entries.pop()
