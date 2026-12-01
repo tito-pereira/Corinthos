@@ -6,7 +6,16 @@ import json
 import platform
 from pathlib import Path
 
-from corinthos import __version__, continuity, gui, providers, runtime, updater, workspace
+from corinthos import (
+    __version__,
+    continuity,
+    gui,
+    provider_service,
+    providers,
+    runtime,
+    updater,
+    workspace,
+)
 from corinthos.engine import api as engine_api
 from corinthos.errors import IntegrityError
 from corinthos.skills import list_skills, show_skill
@@ -81,6 +90,11 @@ OPERATIONS = {
     "update.status": updater.update_status,
     "update.finish": updater.update_finish,
     "gui.projects": gui.projects,
+    "gui.providers.get": provider_service.get,
+    "gui.provider.connect": provider_service.connect,
+    "gui.provider.refresh": provider_service.refresh,
+    "gui.provider.disconnect": provider_service.disconnect,
+    "gui.provider.models.set": provider_service.set_model,
     "gui.create": gui.create,
     "gui.open": gui.open_selected,
     "gui.import": gui.import_selected,

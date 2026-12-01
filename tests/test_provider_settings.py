@@ -86,6 +86,15 @@ def test_late_connection_response_cannot_unlock_a_different_provider(tmp_path):
     assert not settings.access()["project_access"]
 
 
+def test_model_update_is_bound_to_connection_inside_sqlite_transaction(tmp_path):
+    settings = ProviderSettings(tmp_path)
+    old = connect(settings)
+    connect(settings)
+    with pytest.raises(IntegrityError, match="connection changed"):
+        settings.set_tier("codex", "High", "coding-model", generation=old)
+    assert settings.read()["providers"]["codex"]["tiers"]["High"]["model"] is None
+
+
 def test_paid_proof_expires_after_five_minutes_and_unknown_is_not_free(tmp_path, monkeypatch):
     monkeypatch.setattr("corinthos.provider_settings.time.time", lambda: 1000)
     settings = ProviderSettings(tmp_path)

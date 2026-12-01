@@ -1137,6 +1137,10 @@ def perform(identity):
         _check_cancel(identity)
         if op["kind"] in {"create", "import"}:
             result = _creation_work(identity, op)
+        elif op["kind"] == "provider":
+            from corinthos import provider_service
+
+            result = provider_service.perform(identity, op)
         elif op["kind"] == "conversation":
             result = _conversation_work(identity, op)
         elif op["kind"] == "execute":
