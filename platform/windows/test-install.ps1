@@ -261,7 +261,7 @@ try {
             (Get-FileHash -LiteralPath $marker).Hash -eq $markerHash -and
             [IO.File]::ReadAllText($notes) -ceq 'Preserve project content') 'Opening a compatible workspace changed project identity or existing files.'
         $skills = (& corinthos skill list --root $root) | ConvertFrom-Json
-        Assert-Smoke ($LASTEXITCODE -eq 0 -and @($skills.skills).Count -eq 17) 'The installed blueprint did not provide all 17 local skills.'
+        Assert-Smoke ($LASTEXITCODE -eq 0 -and @($skills.skills).Count -eq 21) 'The installed blueprint did not provide all 21 local skills.'
     }
     Assert-Smoke ($identities[0] -cne $identities[1]) 'Independent workspaces share an identity.'
     Set-Location -LiteralPath $other
