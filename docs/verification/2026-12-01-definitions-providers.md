@@ -57,3 +57,9 @@ The native execution events did not report actual model identity; it remains unk
 Claude, Gemini and Grok integrations use researched native interfaces and controlled protocol fixtures. No live account probe, sign-in or model call was made for those providers. These fixtures do not establish the owner's subscriptions or compatibility with every future vendor version. Initial Claude allowance and Gemini subscription quota can remain unavailable.
 
 Native compilation, bridge tests, frontend functional tests, live Codex behavior, owner visual acceptance and release publication are separate evidence. No default-branch merge or signed release is claimed here.
+
+## CI fixture follow-up
+
+The first remote run exposed environment assumptions in verification code: pytest's checkout-contained base directory conflicted with deliberate repository-executable/export exclusion, Linux Python symlinks needed canonical expectations, and Windows PowerShell inherited a different host's module path. Discovery/export fixtures now use appropriate isolated paths and marker checks let the selected shell initialize its own module search. The production exclusion and inventory bounds remain in force.
+
+Windows product/desktop smoke checks now first prove that signed-out project initialization is denied without creating a directory, then seed explicit paid account proof in disposable SQLite state for their project-only checks. The synthetic fixture has no models and denies provider dispatch. No real account is accessed. Remote rerun results are separate from the local results above.

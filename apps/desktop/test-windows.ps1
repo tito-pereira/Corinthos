@@ -17,10 +17,12 @@ function Assert-Smoke([bool] $Condition, [string] $Message) {
 $parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $root = Join-Path $parent ('corinthos-desktop-' + [Guid]::NewGuid().ToString('N'))
 $originalLocal = $env:LOCALAPPDATA
+$originalHome = $env:CORINTHOS_HOME
 try {
     $desktopPath = (Resolve-Path -LiteralPath $Desktop).Path
     $env:LOCALAPPDATA = Join-Path $root 'local'
     $paths = Get-CorinthosPaths
+    $env:CORINTHOS_HOME = $paths.State
     $work = Join-Path $root 'staging'
     foreach ($directory in @($work, $paths.Cache, $paths.Programs)) {
         [void] [IO.Directory]::CreateDirectory($directory)
@@ -34,12 +36,14 @@ try {
     Write-InstallManifest $paths.Install 'installed' $version $work
     $python = Join-Path $paths.Install 'runtime\python.exe'
     Invoke-PrivatePython $paths.Install @('-m', 'corinthos.user_state')
+    Initialize-SmokeProviderFixture $paths.Install (Join-Path $root 'Signed out project')
     $project = Join-Path $root 'project'
     $null = Invoke-PrivatePython $paths.Install @('-m', 'corinthos', 'project', 'init', '--root', $project)
     $null = Invoke-InstalledDesktopSmoke (Join-Path $paths.Install 'bin\corinthos-desktop.exe') $python $project
     Write-Host 'Private-runtime packaging and shipping native transport/health passed. GUI journey evidence is recorded separately.'
 } finally {
     $env:LOCALAPPDATA = $originalLocal
+    $env:CORINTHOS_HOME = $originalHome
     if ([IO.Directory]::Exists($root)) {
         Assert-PlainPath $root
         Assert-Smoke ([IO.Path]::GetDirectoryName($root) -ceq $parent -and

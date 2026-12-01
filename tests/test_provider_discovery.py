@@ -8,7 +8,11 @@ import pytest
 from corinthos.provider_discovery import discover
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows npm vendor executable and command shim layout")
 def test_native_codex_is_found_below_npm_shim_without_running_shell(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
     prefix = tmp_path / "npm with spaces"
     target = (
         prefix
@@ -31,6 +35,9 @@ def test_native_codex_is_found_below_npm_shim_without_running_shell(tmp_path, mo
 
 
 def test_gemini_javascript_entrypoint_runs_directly_through_native_node(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
     prefix = tmp_path / "npm"
     cli = prefix / "node_modules/@google/gemini-cli/dist/index.js"
     cli.parent.mkdir(parents=True)
@@ -57,7 +64,7 @@ def test_project_executable_is_not_selected_implicitly(tmp_path, monkeypatch):
 def test_explicit_native_path_is_validated_and_identity_changes(tmp_path):
     result = discover("codex", sys.executable)
     assert result["installed"]
-    assert result["command"] == [str(Path(sys.executable).absolute())]
+    assert result["command"] == [str(Path(sys.executable).resolve(strict=True))]
     assert result["identity"]
     with pytest.raises(ValueError):
         discover("unsupported", sys.executable)

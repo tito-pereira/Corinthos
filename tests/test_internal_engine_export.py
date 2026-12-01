@@ -7,6 +7,7 @@ import os
 import runpy
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -226,8 +227,17 @@ def test_missing_shared_api_is_rejected_before_creating_distribution(tmp_path):
     assert not target.exists()
 
 
-def test_exported_provider_settings_and_gate_work_without_gui_modules(tmp_path):
-    target = tmp_path / "manual"
+@pytest.fixture
+def external_export_directory():
+    # CI's pytest base directory is deliberately inside the source checkout.
+    with tempfile.TemporaryDirectory(prefix="corinthos-export-test-") as temporary:
+        yield Path(temporary)
+
+
+def test_exported_provider_settings_and_gate_work_without_gui_modules(
+    tmp_path, external_export_directory
+):
+    target = external_export_directory / "manual"
     export = runpy.run_path(str(EXPORTER))["export_engine"]
     export(EXPORTER.parents[1], target)
     code = """

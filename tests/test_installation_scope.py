@@ -15,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 POWERSHELL = shutil.which("powershell") or shutil.which("pwsh")
 
 
+def _marker_test_env(root):
+    # Let the selected PowerShell rebuild its module path instead of inheriting pwsh's.
+    env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    env["CORINTHOS_MARKER_TEST"] = str(root)
+    return env
+
+
 @pytest.mark.skipif(os.name != "nt" or not POWERSHELL, reason="Windows scope policy")
 def test_scope_paths_keep_engine_and_project_data_separate(tmp_path):
     env = {
@@ -106,7 +113,7 @@ $installed = Read-InstallManifest $root
         subprocess.check_output(
             [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script],
             cwd=ROOT,
-            env={**os.environ, "CORINTHOS_MARKER_TEST": str(tmp_path)},
+            env=_marker_test_env(tmp_path),
             text=True,
         )
     )
@@ -137,7 +144,7 @@ exit 0
     subprocess.run(
         [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script],
         cwd=ROOT,
-        env={**os.environ, "CORINTHOS_MARKER_TEST": str(tmp_path)},
+        env=_marker_test_env(tmp_path),
         check=True,
     )
 

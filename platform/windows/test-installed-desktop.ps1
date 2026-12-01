@@ -1,6 +1,52 @@
 # SPDX-License-Identifier: MPL-2.0
 # Helpers for the disposable Windows installer verification.
 
+function Initialize-SmokeProviderFixture([string] $Install, [string] $DeniedProject) {
+    $fixture = @'
+import contextlib, io, sys
+from pathlib import Path
+from corinthos.cli import main
+from corinthos.errors import IntegrityError
+from corinthos.provider_discovery import discover
+from corinthos.provider_service import require_access, require_dispatch
+from corinthos.provider_settings import ProviderSettings
+from corinthos.user_state import state_root
+
+settings = ProviderSettings()
+assert settings.catalog.home == state_root(), 'Provider fixture escaped isolated user state.'
+value = settings.read()
+assert value['selected_provider'] is None and value['preferred_provider'] is None
+denied = Path(sys.argv[1])
+assert not denied.exists()
+errors = io.StringIO()
+with contextlib.redirect_stderr(errors):
+    assert main(['project', 'init', '--root', str(denied)]) == 1
+assert 'Provider verification required' in errors.getvalue()
+assert not denied.exists(), 'Signed-out initialization created project state.'
+
+# Project-only smoke tests must never dispatch this pretend provider executable.
+native = discover('codex', sys.executable)
+generation = settings.select('codex', native['entrypoint'], native['identity'])['generation']
+assert settings.observe('codex', generation, {
+    'authenticated': True,
+    'eligible': True,
+    'plan': 'smoke-test-paid',
+    'account_id': 'smoke-test-account',
+    'models': [],
+    'ordinary_usage_allowed': False,
+    'usage': [],
+})
+assert require_access()['project_access']
+try:
+    require_dispatch()
+except IntegrityError as error:
+    assert 'allowance' in str(error)
+else:
+    raise AssertionError('The project-only fixture allowed provider dispatch.')
+'@
+    Invoke-PrivatePython $Install @('-c', $fixture, $DeniedProject)
+}
+
 function Find-ProductProcesses([string[]] $Executables) {
     $names = @($Executables | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object -Unique)
     $where = ($names | ForEach-Object { "Name = '$_'" }) -join ' OR '

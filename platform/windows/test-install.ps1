@@ -172,6 +172,7 @@ $powerShell = Join-Path $PSHOME 'powershell.exe'
 $source = Join-Path $sandbox 'source checkout'
 $other = Join-Path $sandbox 'unrelated workspace'
 $originalLocal = $env:LOCALAPPDATA
+$originalHome = $env:CORINTHOS_HOME
 $originalProcessPath = $env:PATH
 $originalLocation = Get-Location
 $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
@@ -183,6 +184,7 @@ $pathFixture = '%SystemRoot%\System32;C:\corinthos-smoke-unrelated'
 $smokeComplete = $false
 try {
     $paths = Get-CorinthosPaths
+    $env:CORINTHOS_HOME = $paths.State
     [void] [IO.Directory]::CreateDirectory($other)
     & $git clone --no-local --no-hardlinks --quiet -- $repo $source
     Assert-Smoke ($LASTEXITCODE -eq 0) 'Could not create the isolated release candidate clone.'
@@ -239,6 +241,7 @@ try {
     }
     Assert-Smoke ($LASTEXITCODE -eq 2 -and ($errorOutput -join [Environment]::NewLine) -match 'unrecognized arguments') 'The command did not forward stderr and the CLI exit code.'
 
+    Initialize-SmokeProviderFixture $paths.Install (Join-Path $other 'Signed out project')
     $projects = @('Project A & notes', 'Project B')
     $identities = @()
     foreach ($name in $projects) {
@@ -403,6 +406,7 @@ try {
     finally {
         $key.Dispose()
         $env:LOCALAPPDATA = $originalLocal
+        $env:CORINTHOS_HOME = $originalHome
         $env:PATH = $originalProcessPath
         Set-Location -LiteralPath $originalLocation.Path
         try {
