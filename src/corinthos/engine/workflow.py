@@ -466,6 +466,14 @@ class CoreEngine:
                 and output.is_file()
                 and output.read_text(encoding="utf-8").strip() == "No matching nodes found."
             )
+            argv = receipt.get("argv", [])
+            query_command = argv[1:5] == ["-I", "-m", "graphify", "query"] or argv[1:6] == [
+                "-I",
+                "-B",
+                "-m",
+                "graphify",
+                "query",
+            ]
             if (
                 receipt.get("kind") != "command-executed"
                 or not completed
@@ -473,7 +481,7 @@ class CoreEngine:
                 or Path(command_id).name != command_id
                 or not output.is_file()
                 or receipt.get("stdout_path") != str(output)
-                or receipt.get("argv", [])[4:5] != ["query"]
+                or not query_command
                 or receipt.get("generation") != snapshot["generation"]
                 or receipt.get("fingerprint") != snapshot["fingerprint"]
             ):

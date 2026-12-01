@@ -76,6 +76,21 @@ def test_group_planning_is_bound_and_persists_managed_worktrees_once(tmp_path):
     assert git(worktree, "rev-parse", "HEAD") == git(source, "rev-parse", "HEAD")
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_query_receipts_accept_current_and_retained_launch_flags(tmp_path, legacy):
+    _, _, store, idea = project(tmp_path, code=True)
+    with CoreEngine(store.root) as engine:
+        request = engine.context("add-group", idea_id=idea["id"])
+        argv = request["action_receipts"]["graph.query"]["argv"]
+        assert argv[1:6] == ["-I", "-B", "-m", "graphify", "query"]
+        if legacy:
+            argv.remove("-B")
+        engine._validate_request(request)
+        argv[argv.index("graphify") + 1] = "path"
+        with pytest.raises(ToolingError, match="stale"):
+            engine._validate_request(request)
+
+
 def test_stale_manual_planning_result_does_not_add_tasks(tmp_path):
     source, _, store, idea = project(tmp_path, code=True)
     group = create_group(store.root, idea["id"], "Feature")
