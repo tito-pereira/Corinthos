@@ -107,7 +107,9 @@ def test_queue_rejects_relink_before_any_old_repository_commit(tmp_path):
     assert git(Path(group["worktree"]), "rev-parse", "HEAD") == before
 
 
-def test_pipeline_owns_registration_through_commit_and_integration(tmp_path, monkeypatch):
+def test_pipeline_owns_registration_through_commit_and_integration(
+    tmp_path, monkeypatch, eligible_provider
+):
     _, catalog, store, idea = project(tmp_path, code=True)
     group = create_group(store.root, idea["id"], "Feature")
     other = tmp_path / "other"
@@ -171,7 +173,7 @@ def test_partial_group_allocation_retries_without_duplicate_worktrees(tmp_path, 
     assert groups[0]["id"] == calls[0]
 
 
-def test_readme_only_project_can_execute_first_implementation(tmp_path):
+def test_readme_only_project_can_execute_first_implementation(tmp_path, eligible_provider):
     _, _, store, idea = project(tmp_path)
     group = create_group(store.root, idea["id"], "First feature")
     provider = tmp_path / "provider.py"

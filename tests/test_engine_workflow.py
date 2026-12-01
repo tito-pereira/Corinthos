@@ -13,7 +13,7 @@ from corinthos.engine.workflow import CoreEngine
 from corinthos.errors import ConflictError
 
 
-def test_real_langgraph_loop_uses_guidance_graphify_and_reports_usage(tmp_path):
+def test_real_langgraph_loop_uses_guidance_graphify_and_reports_usage(tmp_path, eligible_provider):
     project = tmp_path / "project"
     project.mkdir()
     (project / "sample.py").write_text("def sample():\n    return 1\n", encoding="utf-8")
@@ -70,7 +70,9 @@ def _project(tmp_path):
     return store, group, task
 
 
-def test_missing_guidance_delivery_stops_actual_workflow_before_provider(tmp_path, monkeypatch):
+def test_missing_guidance_delivery_stops_actual_workflow_before_provider(
+    tmp_path, monkeypatch, eligible_provider
+):
     _, group, _ = _project(tmp_path)
     calls = []
     with CoreEngine(tmp_path) as engine:
@@ -117,7 +119,7 @@ def test_manual_result_replay_is_idempotent_and_guide_cannot_skip_review(tmp_pat
         assert store.get("task", task["id"])["status"] == "pending"
 
 
-def test_live_execution_is_not_interrupted_by_admission_or_recovery(tmp_path):
+def test_live_execution_is_not_interrupted_by_admission_or_recovery(tmp_path, eligible_provider):
     store, group, task = _project(tmp_path)
     provider = tmp_path / "wait_provider.py"
     marker = tmp_path / "started.txt"

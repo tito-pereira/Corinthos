@@ -240,3 +240,87 @@ def test_settings_and_dispatch_agree_on_provider_allowance(connection, provider,
     else:
         with pytest.raises(IntegrityError, match="allowance"):
             provider_service.require_dispatch(provider)
+
+
+@pytest.mark.parametrize("boundary", ["access", "dispatch"])
+def test_same_generation_entitlement_loss_between_admission_reads_is_rejected(
+    connection, monkeypatch, boundary
+):
+    settings = ProviderSettings()
+    generation = settings.select("claude", "/native/provider", "verified-binary")["generation"]
+    settings.observe("claude", generation, paid(ordinary_usage_allowed=None))
+    if boundary == "access":
+        original = ProviderSettings.require_access
+
+        def lose_access(current, *args, **kwargs):
+            access = original(current, *args, **kwargs)
+            current.observe("claude", generation, paid(eligible=False, ordinary_usage_allowed=None))
+            return access
+
+        monkeypatch.setattr(ProviderSettings, "require_access", lose_access)
+    else:
+        original = provider_service.require_access
+
+        def lose_access(*args, **kwargs):
+            access = original(*args, **kwargs)
+            settings.observe(
+                "claude", generation, paid(eligible=False, ordinary_usage_allowed=None)
+            )
+            return access
+
+        monkeypatch.setattr(provider_service, "require_access", lose_access)
+    with pytest.raises(IntegrityError, match="verification required"):
+        provider_service.require_dispatch("claude")
+
+
+def test_manual_and_worker_verification_share_the_same_exclusion(connection, monkeypatch):
+    from corinthos.errors import ConflictError
+    from corinthos.filesystem import file_lock
+
+    queued = provider_service.connect("codex")
+    lock = ProviderSettings().catalog.home / "state/provider-refresh.lock"
+    real_lock = provider_service._refresh_lock
+    attempted = []
+
+    def forbidden_probe(*args, **kwargs):
+        pytest.fail("A verification probe cannot run while another refresh owns the lock.")
+
+    def no_wait(path, cancelled):
+        attempted.append(path)
+        return file_lock(path, blocking=False)
+
+    monkeypatch.setattr(
+        provider_service, "_adapter", lambda _: SimpleNamespace(probe=forbidden_probe)
+    )
+    monkeypatch.setattr(provider_service, "_refresh_lock", no_wait)
+    with real_lock(lock, lambda: False):
+        with pytest.raises(ConflictError):
+            provider_service.perform(queued["operation_id"], gui._read_op(queued["operation_id"]))
+    assert attempted == [lock]
+
+
+def test_initial_recommendation_cannot_overwrite_a_concurrent_manual_choice(
+    connection, monkeypatch
+):
+    queued = provider_service.connect("codex")
+    monkeypatch.setattr(
+        provider_service,
+        "_adapter",
+        lambda _: SimpleNamespace(
+            probe=lambda *args, **kwargs: paid(
+                models=[{"id": "account-model", "is_default": True}, {"id": "manual-model"}]
+            )
+        ),
+    )
+    original = ProviderSettings.set_tier
+
+    def choose_before_recommendation(current, provider, tier, model, effort=None, **kwargs):
+        if tier == "High" and model == "account-model":
+            original(current, provider, tier, "manual-model", generation=kwargs.get("generation"))
+        return original(current, provider, tier, model, effort, **kwargs)
+
+    monkeypatch.setattr(ProviderSettings, "set_tier", choose_before_recommendation)
+    provider_service.perform(queued["operation_id"], gui._read_op(queued["operation_id"]))
+    assert (
+        ProviderSettings().read()["providers"]["codex"]["tiers"]["High"]["model"] == "manual-model"
+    )

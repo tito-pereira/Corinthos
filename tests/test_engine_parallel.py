@@ -8,7 +8,9 @@ from corinthos.engine.store import EngineStore
 from corinthos.engine.workflow import CoreEngine
 
 
-def test_parallel_groups_keep_process_graph_checkpoint_and_usage_bindings(tmp_path):
+def test_parallel_groups_keep_process_graph_checkpoint_and_usage_bindings(
+    tmp_path, eligible_provider
+):
     project = tmp_path / "project"
     project.mkdir()
     rendezvous = tmp_path / "rendezvous"

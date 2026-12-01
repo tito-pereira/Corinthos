@@ -2,12 +2,149 @@
 import json
 import sys
 import tempfile
+import threading
+import time
 from concurrent.futures import CancelledError
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
 from corinthos.provider_adapters import transport
 from corinthos.provider_adapters.transport import JsonPeer, run_native
+
+
+@pytest.mark.parametrize("status", [0, 7])
+def test_native_turn_reads_guarded_exit_status_only_after_cleanup(tmp_path, monkeypatch, status):
+    managed = SimpleNamespace(process=SimpleNamespace(poll=lambda: 0), returncode=None)
+
+    def finish():
+        managed.returncode = status
+        return True
+
+    managed.finish = finish
+
+    def start(command, **kwargs):
+        kwargs["stdout"].write(b"native answer")
+        return managed
+
+    monkeypatch.setattr(transport, "start_process", start)
+    if status:
+        with pytest.raises(RuntimeError, match="status 7"):
+            run_native(["guarded-provider"], "task", tmp_path)
+    else:
+        assert run_native(["guarded-provider"], "task", tmp_path) == "native answer"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX guardian exit-status contract.")
+@pytest.mark.parametrize("status", [0, 7])
+def test_owned_native_turn_preserves_real_guarded_exit_status(tmp_path, status):
+    with tempfile.TemporaryFile() as owner, transport.native_owner(owner.fileno()):
+        command = [sys.executable, "-c", f"print('answer'); raise SystemExit({status})"]
+        if status:
+            with pytest.raises(RuntimeError, match="status 7"):
+                run_native(command, "task", tmp_path, timeout=5)
+        else:
+            assert run_native(command, "task", tmp_path, timeout=5).strip() == "answer"
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_nonreading_peer_write_is_interruptible_and_reaped(tmp_path, cancel):
+    cancelled = threading.Event()
+    before = time.monotonic()
+    peer = JsonPeer(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        tmp_path,
+        timeout=5 if cancel else 0.2,
+        cancelled=cancelled.is_set,
+    )
+    watchdog = cancellation = None
+    try:
+        with pytest.raises(CancelledError if cancel else TimeoutError):
+            with peer:
+                # Bound a regression too: force the child out of its non-reading state.
+                watchdog = threading.Timer(3, peer.managed.finish)
+                watchdog.start()
+                if cancel:
+                    cancellation = threading.Timer(0.2, cancelled.set)
+                    cancellation.start()
+                try:
+                    peer.send({"text": "a" * (transport.MAX_OUTPUT - 100)})
+                except CancelledError:
+                    # The notification must also stop waiting behind the blocked writer.
+                    with pytest.raises(TimeoutError):
+                        peer.send({"method": "session/cancel"}, allow_cancelled=True)
+                    raise
+        assert time.monotonic() - before < 2
+        assert peer.managed.process.poll() is not None
+        assert not peer._reader.is_alive() and not peer._writers
+        assert peer.managed.process.stdin.closed and peer.managed.process.stdout.closed
+    finally:
+        for timer in (watchdog, cancellation):
+            if timer:
+                timer.cancel()
+                timer.join()
+        peer.managed.finish()
+
+
+@pytest.mark.parametrize("operation", ["turn", "peer"])
+def test_unconfirmed_native_cleanup_retains_all_outer_leases(tmp_path, monkeypatch, operation):
+    entered, confirmed, done = threading.Event(), threading.Event(), threading.Event()
+    leases, released, errors, observed = [], [], [], []
+    original = transport.start_process
+
+    def start(command, **kwargs):
+        observed.append(kwargs["owner_fd"])
+        managed = original(command, **kwargs)
+        finish = managed.finish
+
+        def pending():
+            entered.set()
+            return confirmed.is_set() and finish()
+
+        managed.finish = pending
+        return managed
+
+    monkeypatch.setattr(transport, "start_process", start)
+
+    @contextmanager
+    def lease(name):
+        leases.append(name)
+        try:
+            yield
+        finally:
+            released.append(name)
+
+    def invoke():
+        try:
+            with lease("ownership"), lease("runtime"), transport.native_owner(owner.fileno()):
+                if operation == "turn":
+                    assert run_native([sys.executable, "-c", "print('answer')"], "", tmp_path)
+                else:
+                    with JsonPeer(
+                        [sys.executable, "-c", "print('{\"ready\":true}', flush=True)"],
+                        tmp_path,
+                    ) as peer:
+                        assert peer.next() == {"ready": True}
+                        peer.managed.process.wait(timeout=5)
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            done.set()
+
+    with tempfile.TemporaryFile() as owner:
+        thread = threading.Thread(target=invoke)
+        thread.start()
+        try:
+            assert entered.wait(5)
+            assert not done.wait(0.1), "Cleanup uncertainty must keep the caller active."
+            assert leases == ["ownership", "runtime"] and released == []
+            assert observed == [owner.fileno()] and not owner.closed
+        finally:
+            confirmed.set()
+            thread.join(timeout=10)
+        assert not thread.is_alive() and not errors
+        assert released == ["runtime", "ownership"]
 
 
 def test_owned_native_json_peer_preserves_early_notifications(tmp_path):

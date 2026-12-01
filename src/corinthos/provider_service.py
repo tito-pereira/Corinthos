@@ -6,7 +6,7 @@ import json
 import time
 import webbrowser
 from concurrent.futures import CancelledError
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from itertools import islice
 from urllib.parse import urlsplit
 
@@ -231,6 +231,9 @@ def require_access(provider=None):
         or value["generation"] != access["generation"]
     ):
         raise IntegrityError("The provider account connection changed. Start a new run.")
+    access = settings.access_from_snapshot(value, access["provider"])
+    if not access["project_access"]:
+        raise IntegrityError("Provider verification required: " + access["reason"])
     record = value["providers"][access["provider"]]
     info = _installed(access["provider"], record)
     if not info["installed"] or info["identity"] != record["executable_identity"]:
@@ -250,6 +253,10 @@ def require_dispatch(provider=None, binding=None):
         or value["generation"] != access["generation"]
     ):
         raise IntegrityError("The provider account connection changed. Start a new run.")
+    current = ProviderSettings.access_from_snapshot(value, access["provider"])
+    if not current["project_access"]:
+        raise IntegrityError("Provider verification required: " + current["reason"])
+    access = {**access, **current}
     observed = value["providers"][access["provider"]]["observation"]
     if not _allowance_allowed(access["provider"], observed):
         raise IntegrityError(
@@ -305,7 +312,7 @@ def ensure_dispatch(provider=None, binding=None, *, cancelled=lambda: False, own
                 plain_path(directory)
                 directory.mkdir(parents=True, exist_ok=True)
                 try:
-                    with native_owner(owner_fd):
+                    with native_owner(owner_fd) if owner_fd is not None else nullcontext():
                         observation = _adapter(provider).probe(
                             info["command"], directory, login=False, cancelled=cancelled, timeout=60
                         )
@@ -380,31 +387,38 @@ def perform(identity, op):
         )
         webbrowser.open(url)
 
-    previous = settings.read()["providers"][provider]["observation"]
-    try:
-        observed = _adapter(provider).probe(
-            info["command"],
-            directory,
-            login=payload["login"],
-            cancelled=cancelled,
-            on_login=on_login,
-            timeout=300 if payload["login"] else 60,
-        )
-    except Exception:
-        settings.invalidate(provider, generation)
-        raise
-    if cancelled():
-        raise CancelledError("Provider connection cancelled or replaced.")
-    if (
-        previous
-        and previous["account_id"] is not None
-        and observed.get("account_id") != previous["account_id"]
-    ):
-        settings.invalidate(provider, generation)
-        raise IntegrityError("The provider account changed. Reconnect before starting a new run.")
-    if settings.observe(provider, generation, observed):
-        record = settings.read()["providers"][provider]
-        for tier, model in recommendations(provider, record["observation"]["models"]).items():
-            if record["tiers"][tier]["model"] is None and model:
-                settings.set_tier(provider, tier, model, generation=generation)
-    return {"message": settings.access(provider)["reason"], "provider": provider}
+    with _refresh_lock(settings.catalog.home / "state/provider-refresh.lock", cancelled):
+        if cancelled():
+            raise CancelledError("Provider connection cancelled or replaced.")
+        previous = settings.read()["providers"][provider]["observation"]
+        try:
+            observed = _adapter(provider).probe(
+                info["command"],
+                directory,
+                login=payload["login"],
+                cancelled=cancelled,
+                on_login=on_login,
+                timeout=300 if payload["login"] else 60,
+            )
+        except Exception:
+            settings.invalidate(provider, generation)
+            raise
+        if cancelled():
+            raise CancelledError("Provider connection cancelled or replaced.")
+        if (
+            previous
+            and previous["account_id"] is not None
+            and observed.get("account_id") != previous["account_id"]
+        ):
+            settings.invalidate(provider, generation)
+            raise IntegrityError(
+                "The provider account changed. Reconnect before starting a new run."
+            )
+        if settings.observe(provider, generation, observed):
+            record = settings.read()["providers"][provider]
+            for tier, model in recommendations(provider, record["observation"]["models"]).items():
+                if record["tiers"][tier]["model"] is None and model:
+                    settings.set_tier(
+                        provider, tier, model, generation=generation, only_if_unset=True
+                    )
+        return {"message": settings.access(provider)["reason"], "provider": provider}

@@ -15,16 +15,32 @@ After simplification and stronger regression proof, the full Windows Python suit
 
 Backend tests additionally cover shared public paid admission, custom-command bypass rejection, queued provider/model capture, expiry refresh, account-switch invalidation, cancellation during refresh-lock contention, retained task/planning fields and requested-versus-reported model identity.
 
+## Review and fixes
+
+Compound Engineering completed full review `20261201-155517-a0ddbab5` against source `449071c`, with ten reviewers and a separate validator. Its original verdict was Not ready with eleven findings. The implementation then addressed all eleven:
+
+| Findings | Result |
+| --- | --- |
+| 1 | Custom commands capture account binding at admission and recheck before every call; queued and serial work retain the same adapter. |
+| 2, 10 | Native planning failures preserve their status without importing proposals; optional JSON findings survive normalization and SQLite retention. |
+| 3, 6, 7 | Guarded exit status is read after cleanup; blocked protocol writes remain cancellable; cleanup failures retain ownership and can retry before leases are released. |
+| 4, 11 | Queued operations retain status/cancel controls while locked; startup cannot replace explicit navigation. |
+| 5 | Codex inherits native permission policy, with explicit read-only restriction for canonical project analysis. |
+| 8, 9 | Admission rechecks eligibility and allowance from coherent snapshots; manual and worker verification share one exclusion lock. |
+
+Additional regression proof protects a manual model choice from an overlapping initial recommendation and preserves inherited GUI-worker ownership during verification. The prior review receipt remains a record of the reviewed snapshot; it is not rewritten as a review of later fixes.
+
 ## Codex live acceptance
 
 The actual installed Codex **0.167.0** client automatically resolved to its packaged native executable. Native account inspection reported an eligible paid plan, ten models, one usage window and ordinary usage permission. No credentials were copied or inspected by Corinthos.
 
-Two bounded responses were verified:
+Three bounded responses were verified:
 
 1. A direct structured response using an available model returned the exact requested success/report object. Native usage reported **28,719 input and 24 output tokens**.
 2. The integrated asynchronous connection completed, populated isolated global SQLite settings and remembered the connected provider. A real owned conversation worker used the selected Medium model **gpt-6.2-sol** and returned the exact requested marker. Native usage reported **28,891 input tokens**, including **15,488 cached input tokens**, and **12 output tokens**.
+3. After the review fixes, a real owned `guide-feature` response used the revised strict schema and native permission defaults. Its exact report and structured findings decoded correctly. Native call usage reported **28,354 input tokens**, **55 output tokens** and **13 reasoning tokens**.
 
-The native execution events did not report actual model identity; it remains unknown separately from the requested model. Both tasks prohibited tool use and project changes. Temporary state preserved the owner's real preferences, project data and repository files.
+The native execution events did not report actual model identity; it remains unknown separately from the requested model. All three tasks prohibited tool use and project changes. Temporary state preserved the owner's real preferences, project data and repository files.
 
 ## Evidence limits
 

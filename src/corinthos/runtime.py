@@ -445,12 +445,13 @@ def start(
     timeout=3600,
     prepared_prompt=None,
     provider_context=None,
+    provider_binding=None,
 ):
     from corinthos.native_provider import NativeProvider
     from corinthos.provider_service import require_dispatch
     from corinthos.provider_settings import PROVIDERS
 
-    binding = require_dispatch(provider if provider in PROVIDERS else None)
+    binding = require_dispatch(provider if provider in PROVIDERS else None, provider_binding)
     project = open_project(root)
     root = Path(project["root"])
     native = None

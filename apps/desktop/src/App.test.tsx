@@ -44,6 +44,45 @@ describe("project GUI and Definitions",()=>{
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
     expect(invoke.mock.calls.some(call=>["skill.run","gui.execute","gui.create"].includes(call[1]?.method))).toBe(false);
   });
+  it("keeps Definitions open when initial provider settings arrive and initializes Main on Back",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.providers.get"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
+    await render();expect(button("Definitions").disabled).toBe(false);await click("Definitions");
+    await act(async()=>{finish({ok:true,value:settings});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[data-page=definitions]")).not.toBeNull();
+    expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("codex");
+    expect(button("Disconnect").disabled).toBe(false);
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.conversation.open")).toBe(false);
+    await click("Back");
+    expect(host.textContent).toContain("Welcome to Corinthos");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
+  });
+  it("keeps a provider choice and Definitions when startup settings are superseded",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.providers.get"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
+    await render();await click("Definitions");
+    await act(async()=>{const select=host.querySelector<HTMLSelectElement>("#definition-provider")!;select.value="gemini";select.dispatchEvent(new Event("change",{bubbles:true}));});
+    await act(async()=>{finish({ok:true,value:settings});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[data-page=definitions]")).not.toBeNull();
+    expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("gemini");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.conversation.open")).toBe(false);
+    await click("Back");
+    expect(host.textContent).toContain("Welcome to Corinthos");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(true);
+  });
+  it("keeps Definitions open when startup project discovery finishes",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.projects"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
+    await render();await click("Definitions");
+    await act(async()=>{finish({ok:true,value:{base:"C:/Projects",projects:[]}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[data-page=definitions]")).not.toBeNull();
+    await click("Back");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
+  });
   it("has exactly two creation fields and a passive cancel",async()=>{
     await render();await click("Create Project");expect(host.querySelector("[role=dialog]")?.querySelectorAll("input,textarea")).toHaveLength(2);await click("Cancel");
     expect(host.querySelector("[role=dialog]")).toBeNull();expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.create")).toBe(false);
@@ -136,6 +175,79 @@ describe("project GUI and Definitions",()=>{
     await click("Cancel run");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.run.action",params:{project,run_id:"owned-run",action:"cancel",summary:""}});
     expect(button("Resume Project").disabled).toBe(true);
+  });
+  it.each([false,true])("keeps queued project conversation cancellation after disconnect (Main: %s)",async(onMain)=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    const operation={operation_id:"queued-conversation",kind:"conversation",status:onMain?"RUNNING":"STARTING",phase:"Waiting for account verification",project,run:null};
+    const conversation={conversation_id:"project-conversation",kind:"project",project,messages:[{role:"assistant",text:"",operation_id:operation.operation_id,status:operation.status}],omitted:0};
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.conversation.open"&&args.params.project || args?.method==="gui.conversation.get")return{ok:true,value:conversation};
+      if(args?.method==="gui.operation.get")return{ok:true,value:operation};
+      if(args?.method==="gui.provider.disconnect")return{ok:true,value:{...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"signed_out",expires_at:null,reason:"Reconnect provider"}}};
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{...operation,status:"CANCELLED",phase:"Cancelled"}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Definitions");await click("Disconnect");await click("Back");
+    expect(host.textContent).toContain("Project access is locked");
+    if(onMain)await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelectorAll(".run-card")).toHaveLength(1);
+    expect(host.querySelector(".run-card [role=status]")?.textContent).toContain(operation.status);
+    expect(host.querySelector(".run-card")?.textContent).toContain(operation.phase);
+    expect(button("Cancel operation").disabled).toBe(false);await click("Cancel operation");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.operation.cancel",params:{operation_id:operation.operation_id}});
+  });
+  it("retains a queued conversation failure in the locked project",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let failed=false;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      const status=failed?"FAILED":"STARTING";
+      const conversation={conversation_id:"project-conversation",kind:"project",project,messages:[{role:"assistant",text:"",operation_id:"queued-conversation",status}],omitted:0};
+      if(args?.method==="gui.conversation.open"&&args.params.project || args?.method==="gui.conversation.get")return{ok:true,value:conversation};
+      if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"queued-conversation",kind:"conversation",status,phase:"Account verification",project,run:null,...(failed?{error:"Verification failed before dispatch"}:{})}};
+      if(args?.method==="gui.provider.disconnect")return{ok:true,value:{...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"signed_out",expires_at:null,reason:"Reconnect provider"}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Definitions");await click("Disconnect");await click("Back");
+    await act(async()=>{failed=true;await new Promise(resolve=>setTimeout(resolve,500));});
+    expect(host.querySelector(".run-card [role=status]")?.textContent).toContain("FAILED");
+    expect(host.querySelector(".run-card [role=alert]")?.textContent).toContain("Verification failed before dispatch");
+    expect(Array.from(host.querySelectorAll("button")).some(node=>node.textContent==="Cancel operation")).toBe(false);
+  });
+  it("replaces a queued conversation card with its assigned run",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let assigned=false;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      const conversation={conversation_id:"project-conversation",kind:"project",project,messages:[{role:"assistant",text:"",operation_id:"queued-conversation",status:"RUNNING",...(assigned?{run_id:"assigned-run"}:{})}],omitted:0};
+      if(args?.method==="gui.conversation.open"&&args.params.project || args?.method==="gui.conversation.get")return{ok:true,value:conversation};
+      if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"queued-conversation",kind:"conversation",status:"RUNNING",phase:"Starting reply",project,run:assigned?{run_id:"assigned-run",project_id:project.project_id}:null}};
+      if(args?.method==="gui.run.get")return{ok:true,value:{run_id:"assigned-run",status:"RUNNING",integrated:false,error:null}};
+      if(args?.method==="gui.conversation.output")return{ok:true,value:{text:"",cursor:0,complete:false}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");
+    expect(host.querySelectorAll(".run-card")).toHaveLength(1);expect(button("Cancel operation").disabled).toBe(false);
+    await act(async()=>{assigned=true;await new Promise(resolve=>setTimeout(resolve,500));});
+    expect(host.querySelectorAll(".run-card")).toHaveLength(1);expect(button("Cancel run").disabled).toBe(false);
+    expect(Array.from(host.querySelectorAll(".run-card button")).some(node=>node.textContent==="Cancel operation")).toBe(false);
+  });
+  it("keeps queued execution cancellation available after disconnect",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    const operation={operation_id:"queued-execution",kind:"execute",status:"STARTING",phase:"Waiting for account verification",project,run:null};
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.summary")return{ok:true,value:{kind:"tasks",empty:false,items:["First group"],groups:[{id:"first",title:"First group",status:"pending"}]}};
+      if(args?.method==="gui.execute")return{ok:true,value:{empty:false,operation}};
+      if(args?.method==="gui.operation.get")return{ok:true,value:operation};
+      if(args?.method==="gui.provider.disconnect")return{ok:true,value:{...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"signed_out",expires_at:null,reason:"Reconnect provider"}}};
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{...operation,status:"CANCELLED",phase:"Cancelled"}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await act(async()=>host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!.click());await click("Execute selected groups");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"codex",group_ids:["first"]}});
+    await click("Definitions");await click("Disconnect");await click("Back");
+    expect(host.textContent).toContain("Project access is locked");expect(host.querySelector(".run-card")?.textContent).toContain("Task operation");
+    await click("Cancel operation");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.operation.cancel",params:{operation_id:operation.operation_id}});
   });
   it("selects explicit groups before dispatching codemaster",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;

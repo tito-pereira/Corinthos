@@ -122,7 +122,9 @@ def test_cancel_cannot_replace_a_concurrent_terminal_state(tmp_path, monkeypatch
     assert store.run(identity.run_id)["status"] == "success"
 
 
-def test_blocked_specification_must_succeed_on_rerun_and_usage_text_is_private(tmp_path):
+def test_blocked_specification_must_succeed_on_rerun_and_usage_text_is_private(
+    tmp_path, eligible_provider
+):
     store, _, group = setup_project(tmp_path)
     task = store.add("task", group_id=group["id"], title="example", description="Preserve behavior")
     provider = tmp_path / "provider.py"

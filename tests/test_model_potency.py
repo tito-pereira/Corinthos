@@ -86,7 +86,7 @@ def test_sqlite_reasoning_effort_is_separate_from_logical_model_potency(tmp_path
     assert result["requested_reasoning_effort"] == "high"
 
 
-def test_command_adapter_passes_selected_model_as_an_argument(tmp_path):
+def test_command_adapter_passes_selected_model_as_an_argument(tmp_path, eligible_provider):
     script = tmp_path / "adapter.py"
     script.write_text(
         "import json,sys\nr=json.load(sys.stdin)\n"

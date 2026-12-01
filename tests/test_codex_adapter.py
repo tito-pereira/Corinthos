@@ -64,8 +64,8 @@ if 'app-server' in sys.argv:
 else:
     assert 'exec' in sys.argv and '--json' in sys.argv and sys.argv[-1]=='-'
     assert sys.argv[sys.argv.index('--model')+1]=='coding-large'
-    assert sys.argv[sys.argv.index('--sandbox')+1]=='workspace-write'
-    assert sys.argv[sys.argv.index('--ask-for-approval')+1]=='never'
+    assert '--sandbox' not in sys.argv and '--ask-for-approval' not in sys.argv
+    assert '--ephemeral' in sys.argv and '--skip-git-repo-check' in sys.argv
     prompt=sys.stdin.read()
     assert len(prompt)>40000 and prompt not in sys.argv
     assert 'model_reasoning_effort="high"' in sys.argv
@@ -189,3 +189,28 @@ def test_codex_failed_turn_never_becomes_a_success(native, tmp_path, monkeypatch
             reasoning_effort="high",
             schema={"type": "object"},
         )
+
+
+def test_codex_preserves_explicit_native_policy_refusal_without_retry(tmp_path, monkeypatch):
+    calls = []
+
+    def cancelled():
+        return False
+
+    def refused(command, prompt, cwd, **kwargs):
+        calls.append((command, prompt, cwd, kwargs))
+        raise RuntimeError("Native policy refused execution")
+
+    monkeypatch.setattr(codex, "run_native", refused)
+    executable = ["codex", "--ask-for-approval", "untrusted", "--sandbox", "read-only"]
+    with pytest.raises(RuntimeError, match="policy refused"):
+        codex.complete(
+            executable, "Task", tmp_path, "coding-large", cancelled=cancelled, owner_fd=9, timeout=7
+        )
+    assert len(calls) == 1
+    command, prompt, cwd, kwargs = calls[0]
+    assert command[: len(executable)] == executable
+    assert command.count("--ask-for-approval") == command.count("--sandbox") == 1
+    assert "never" not in command and "workspace-write" not in command
+    assert prompt == "Task" and cwd == tmp_path
+    assert kwargs == {"cancelled": cancelled, "owner_fd": 9, "timeout": 7}

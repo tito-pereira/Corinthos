@@ -5,7 +5,9 @@ import json
 import tempfile
 import time
 from concurrent.futures import CancelledError
+from copy import deepcopy
 
+from corinthos import provider_service
 from corinthos.process_control import start_process
 from corinthos.providers import validate_command
 
@@ -13,7 +15,7 @@ _LIMIT = 2_000_000
 _STATUSES = {"success", "changes-needed", "blocked"}
 
 
-def provider_for(command, *, timeout=3600, name="command"):
+def provider_for(command, *, timeout=3600, name="command", binding=None):
     from corinthos.native_provider import NativeProvider
     from corinthos.provider_settings import PROVIDERS
 
@@ -23,7 +25,7 @@ def provider_for(command, *, timeout=3600, name="command"):
         return command
     if name in PROVIDERS:
         return NativeProvider(name, timeout=timeout)
-    return CommandProvider(command, timeout=timeout, name=name)
+    return CommandProvider(command, timeout=timeout, name=name, binding=binding)
 
 
 def validate_response(value):
@@ -41,11 +43,14 @@ def validate_response(value):
 class CommandProvider:
     observation_capability = "provider-run-summary"
 
-    def __init__(self, command, *, timeout=3600, name="command"):
+    def __init__(self, command, *, timeout=3600, name="command", binding=None):
         if not isinstance(timeout, (int, float)) or not 0 < timeout <= 86400:
             raise ValueError("Provider timeout must be between zero and one day.")
         self.command = validate_command(command)
         self.timeout, self.name = timeout, name
+        self.binding = deepcopy(
+            binding if binding is not None else provider_service.require_dispatch()
+        )
 
     def run(self, request, worktree, *, cancelled=lambda: False, owner_fd=None):
         payload = json.dumps(request, ensure_ascii=True).encode("utf-8")
@@ -62,6 +67,9 @@ class CommandProvider:
             if any("{model}" in argument for argument in self.command) and not model:
                 raise ValueError("The provider command needs a configured project model mapping.")
             command = [argument.replace("{model}", model or "") for argument in self.command]
+            provider_service.ensure_dispatch(
+                binding=self.binding, cancelled=cancelled, owner_fd=owner_fd
+            )
             managed = start_process(
                 command,
                 cwd=worktree,

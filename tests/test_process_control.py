@@ -5,11 +5,76 @@ import os
 import subprocess
 import sys
 import time
+from threading import Lock
+from types import SimpleNamespace
 
 import pytest
 
 from corinthos import process_control
 from corinthos.process_control import ProcessStartError, start_process
+
+
+def test_cleanup_failure_can_be_retried_until_confirmed():
+    calls = []
+
+    def finish():
+        calls.append(1)
+        return len(calls) > 1
+
+    managed = process_control.ManagedProcess(
+        SimpleNamespace(wait=lambda **kwargs: 0), SimpleNamespace(finish=finish)
+    )
+    assert managed.finish() is False
+    assert managed.finish() is True and managed.finish() is True
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("failure", ["terminate", "query"])
+def test_windows_job_retains_handle_after_failed_cleanup_and_retries(failure):
+    terminated, queried, closed = [], [], []
+
+    def terminate(handle, status):
+        terminated.append(handle)
+        return failure != "terminate" or len(terminated) > 1
+
+    def query(handle, kind, accounting, size, result):
+        queried.append(handle)
+        if failure == "query" and len(queried) == 1:
+            return False
+        accounting._obj.ActiveProcesses = 0
+        return True
+
+    job = process_control._WindowsJob.__new__(process_control._WindowsJob)
+    job.handle, job._finished = 42, False
+    job.api = SimpleNamespace(
+        TerminateJobObject=terminate,
+        QueryInformationJobObject=query,
+        CloseHandle=closed.append,
+    )
+    assert job.finish() is False and job.handle == 42 and not closed
+    assert job.finish() is True and job.handle is None and closed == [42]
+    assert job.finish() is True and terminated == [42, 42]
+
+
+def test_guarded_cleanup_timeout_retains_result_handle_for_retry(monkeypatch):
+    calls, closed = [], []
+
+    def wait(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired("guardian", 7)
+        return 0
+
+    managed = process_control._GuardedProcess.__new__(process_control._GuardedProcess)
+    managed.process = SimpleNamespace(wait=wait)
+    managed._signal_fd, managed._result_fd = 41, 42
+    managed._finished, managed.returncode, managed._lock = None, None, Lock()
+    monkeypatch.setattr(process_control.os, "close", closed.append)
+    monkeypatch.setattr(process_control.os, "read", lambda descriptor, size: b"7")
+    assert managed.finish() is False and closed == [41]
+    assert managed.returncode is None
+    assert managed.finish() is True and closed == [41, 42]
+    assert managed.returncode == 7 and managed.finish() is True
 
 
 def test_normal_exit_cleanup_is_confirmed_and_idempotent():

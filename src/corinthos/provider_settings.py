@@ -271,7 +271,7 @@ class ProviderSettings:
 
         return self._change(apply)
 
-    def set_tier(self, provider, tier, model, effort=None, *, generation=None):
+    def set_tier(self, provider, tier, model, effort=None, *, generation=None, only_if_unset=False):
         _provider(provider)
         _tier(tier)
         _text(model, "model identifier", nullable=True)
@@ -283,6 +283,8 @@ class ProviderSettings:
             ):
                 raise IntegrityError("The provider connection changed. Refresh its model choices.")
             record = value["providers"][provider]
+            if only_if_unset and record["tiers"][tier]["model"] is not None:
+                return value
             observed = record["observation"]
             models = observed["models"] if observed else []
             selected = next((item for item in models if item["id"] == model), None)

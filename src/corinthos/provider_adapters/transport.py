@@ -27,6 +27,12 @@ def native_owner(owner_fd):
         _OWNER.reset(token)
 
 
+def _finish(managed):
+    # Keep every caller's runtime and project leases until cleanup is confirmed.
+    while not managed.finish():
+        time.sleep(0.25)
+
+
 def run_native(command, prompt, cwd, *, timeout=3600, cancelled=lambda: False, owner_fd=None):
     owner_fd = _OWNER.get() if owner_fd is None else owner_fd
     payload = prompt.encode("utf-8")
@@ -64,6 +70,7 @@ def run_native(command, prompt, cwd, *, timeout=3600, cancelled=lambda: False, o
                 time.sleep(0.02)
             if cancelled():
                 raise CancelledError("Provider operation cancelled.")
+            _finish(managed)
             if managed.returncode != 0:
                 raise RuntimeError(f"Native provider exited with status {managed.returncode}.")
             output.seek(0)
@@ -72,8 +79,7 @@ def run_native(command, prompt, cwd, *, timeout=3600, cancelled=lambda: False, o
                 raise ValueError("Native provider output exceeds its supported limit.")
             return raw.decode("utf-8")
         finally:
-            if not managed.finish():
-                raise RuntimeError("Native provider descendants could not be confirmed stopped.")
+            _finish(managed)
 
 
 class JsonPeer:
@@ -88,6 +94,7 @@ class JsonPeer:
         self._counter = 0
         self._queue = queue.Queue(maxsize=64)
         self._stopping = threading.Event()
+        self._writers = []
 
     def __enter__(self):
         self._errors = tempfile.TemporaryFile()
@@ -139,12 +146,40 @@ class JsonPeer:
                 except queue.Full:
                     continue
 
-    def send(self, value):
+    def send(self, value, *, allow_cancelled=False):
         raw = json.dumps(value, ensure_ascii=True).encode("utf-8") + b"\n"
         if len(raw) > MAX_OUTPUT:
             raise ValueError("Native provider request exceeds its context limit.")
-        self.managed.process.stdin.write(raw)
-        self.managed.process.stdin.flush()
+        # A cancellation notification has its own short, best-effort write window.
+        deadline = time.monotonic() + 0.25 if allow_cancelled else self.deadline
+        if not allow_cancelled and self.cancelled():
+            raise CancelledError("Provider operation cancelled.")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Native provider connection timed out.")
+        done = threading.Event()
+        errors = []
+
+        def write():
+            try:
+                self.managed.process.stdin.write(raw)
+                self.managed.process.stdin.flush()
+            except (OSError, ValueError) as error:
+                errors.append(error)
+            finally:
+                done.set()
+
+        writer = threading.Thread(target=write, daemon=True)
+        self._writers.append(writer)
+        writer.start()
+        while not done.wait(0.02):
+            if not allow_cancelled and self.cancelled():
+                raise CancelledError("Provider operation cancelled.")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Native provider connection timed out.")
+        writer.join()
+        self._writers.remove(writer)
+        if errors:
+            raise errors[0]
 
     def next(self):
         while True:
@@ -200,12 +235,15 @@ class JsonPeer:
     def __exit__(self, *_):
         self._stopping.set()
         try:
+            _finish(self.managed)
+            # Termination unblocks pipe writes before close takes their buffer lock.
+            for writer in self._writers:
+                writer.join()
+            self._writers.clear()
             try:
                 self.managed.process.stdin.close()
             except (OSError, ValueError):
                 pass
-            if not self.managed.finish():
-                raise RuntimeError("Native provider descendants could not be confirmed stopped.")
         finally:
             self._reader.join(timeout=1)
             self.managed.process.stdout.close()

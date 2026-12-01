@@ -149,7 +149,7 @@ def test_changed_remote_base_invalidates_candidate_and_never_overwrites_main(tmp
     assert git(source, "rev-parse", "HEAD") != advanced[0]
 
 
-def test_dirty_group_is_rejected_before_provider_dispatch(tmp_path):
+def test_dirty_group_is_rejected_before_provider_dispatch(tmp_path, eligible_provider):
     _, _, store, idea = project(tmp_path)
     group = create_group(store.root, idea["id"], "Group")
     marker = Path(group["worktree"]) / "owner.txt"
@@ -177,7 +177,9 @@ def test_missing_pr_capability_is_blocked_without_false_remote_success(tmp_path,
     assert git(remote, "rev-parse", "main") == original
 
 
-def test_real_model_assessment_receives_candidate_graph_and_complete_history(tmp_path):
+def test_real_model_assessment_receives_candidate_graph_and_complete_history(
+    tmp_path, eligible_provider
+):
     _, _, store, idea = project(tmp_path)
     group = ready_group(store, idea, "Change", "feature.py")
     adapter = tmp_path / "reviewer.py"
@@ -201,7 +203,7 @@ def test_real_model_assessment_receives_candidate_graph_and_complete_history(tmp
     assert json.loads(row[1])["report"] == "Exact candidate reviewed"
 
 
-def test_empty_group_is_planned_before_any_task_is_executed(tmp_path):
+def test_empty_group_is_planned_before_any_task_is_executed(tmp_path, eligible_provider):
     root = tmp_path / "legacy"
     root.mkdir()
     (root / "example.py").write_text("VALUE=1\n")

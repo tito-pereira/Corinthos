@@ -8,10 +8,18 @@ from corinthos.engine.telemetry import Telemetry
 
 
 def execute(
-    root, group_ids, provider, *, cancelled=lambda: False, on_started=None, native_context=None
+    root,
+    group_ids,
+    provider,
+    *,
+    cancelled=lambda: False,
+    on_started=None,
+    native_context=None,
+    provider_binding=None,
 ):
+    from corinthos.engine.provider import provider_for
     from corinthos.engine.workflow import CoreEngine
-    from corinthos.provider_service import ensure_dispatch, require_dispatch
+    from corinthos.provider_service import ensure_dispatch
     from corinthos.providers import command_for
 
     if native_context is not None:
@@ -20,8 +28,7 @@ def execute(
         ensure_dispatch(provider, native_context["binding"], cancelled=cancelled)
         command = NativeProvider.from_capture(native_context)
     else:
-        require_dispatch(provider if provider in {"codex", "claude", "gemini", "grok"} else None)
-        command = command_for(provider)
+        command = provider_for(command_for(provider), name=provider, binding=provider_binding)
 
     if EngineStore(root).managed:
         from corinthos.engine.integration import run_pipeline

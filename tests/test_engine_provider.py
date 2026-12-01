@@ -9,7 +9,7 @@ import pytest
 from corinthos.engine.provider import CommandProvider
 
 
-def test_real_command_receives_json_and_returns_typed_report(tmp_path):
+def test_real_command_receives_json_and_returns_typed_report(tmp_path, eligible_provider):
     script = tmp_path / "provider.py"
     script.write_text(
         "import json,sys\nr=json.load(sys.stdin)\n"
@@ -22,14 +22,14 @@ def test_real_command_receives_json_and_returns_typed_report(tmp_path):
     assert result == {"status": "success", "report": "review-feature"}
 
 
-def test_cancelled_provider_is_reaped(tmp_path):
+def test_cancelled_provider_is_reaped(tmp_path, eligible_provider):
     script = tmp_path / "wait.py"
     script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
     with pytest.raises(CancelledError):
         CommandProvider([sys.executable, str(script)]).run({}, tmp_path, cancelled=lambda: True)
 
 
-def test_provider_failure_does_not_echo_private_arguments(tmp_path):
+def test_provider_failure_does_not_echo_private_arguments(tmp_path, eligible_provider):
     with pytest.raises(RuntimeError, match="status 4") as failure:
         CommandProvider([sys.executable, "-c", "raise SystemExit(4)", "private-canary"]).run(
             {}, tmp_path
@@ -38,7 +38,7 @@ def test_provider_failure_does_not_echo_private_arguments(tmp_path):
 
 
 @pytest.mark.parametrize("exitcode", [0, 7])
-def test_guarded_exit_is_read_after_cleanup(tmp_path, monkeypatch, exitcode):
+def test_guarded_exit_is_read_after_cleanup(tmp_path, monkeypatch, exitcode, eligible_provider):
     class Guarded:
         process = SimpleNamespace(poll=lambda: 0)
         returncode = None

@@ -103,6 +103,17 @@ def parser():
     return result
 
 
+def _execution_provider(args):
+    from corinthos.engine.provider import provider_for
+    from corinthos.providers import command_for
+
+    return provider_for(
+        command_for(args.provider) if args.provider else json.loads(args.command_json),
+        name=args.provider or getattr(args, "provider_name", "command"),
+        timeout=args.timeout,
+    )
+
+
 def execute(args):
     if args.action == "init":
         store = EngineStore.initialize(args.root)
@@ -114,6 +125,8 @@ def execute(args):
             with CoreEngine(args.root) as engine:
                 return engine.performance(args.run_id, args.budget)
         return api.report(args.root, args.run_id, args.budget)
+    if args.action in {"run", "codemaster", "integrate"}:
+        command = getattr(args, "admitted_provider", None) or _execution_provider(args)
     store = EngineStore(args.root)
     if getattr(args, "kind", None):
         if args.record_action == "list":
@@ -143,10 +156,9 @@ def execute(args):
         return {name: str(path) for name, path in store.export_task(args.task).items()}
     if args.action in {"codemaster", "integrate"}:
         from corinthos.engine.integration import IntegrationQueue, run_pipeline
-        from corinthos.providers import command_for
 
         options = dict(
-            command=command_for(args.provider) if args.provider else json.loads(args.command_json),
+            command=command,
             provider_name=args.provider or args.provider_name,
             publish=not args.local,
             remote=args.remote,
@@ -178,11 +190,9 @@ def execute(args):
         if args.action == "recover":
             return engine.recover(args.run_id)
         if args.action == "run":
-            from corinthos.providers import command_for
-
             return engine.run_groups(
                 args.group,
-                command_for(args.provider) if args.provider else json.loads(args.command_json),
+                command,
                 args.max_attempts,
                 args.timeout,
                 provider_name=args.provider or "command",
@@ -193,12 +203,12 @@ def execute(args):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        from corinthos.provider_service import require_access, require_dispatch
+        from corinthos.provider_service import require_access
 
         if args.action not in {"cancel", "recover", "report"}:
             require_access()
         if args.action in {"run", "codemaster", "integrate"}:
-            require_dispatch(getattr(args, "provider", None))
+            args.admitted_provider = _execution_provider(args)
         value = execute(args)
         print(json.dumps(value, ensure_ascii=True, indent=2))
         return (

@@ -83,6 +83,7 @@ export function App() {
   const state = useRef({ conversations, operations, runStatuses, project, creationId, modal });
   state.current = { conversations, operations, runStatuses, project, creationId, modal };
   const scope = useRef("main");
+  const navigationGeneration = useRef(0);
   const modalGeneration = useRef(0);
   const polling = useRef(false);
   const mounted = useRef(true);
@@ -105,6 +106,7 @@ export function App() {
     if(adopt && value){const selected=value[adopt]||"";accessState.current.provider=selected;setProvider(selected);}
   }
   function chooseProvider(value:string) {
+    navigationGeneration.current++;
     providerRequest.current++;
     accessState.current.provider=value;
     accessState.current.checking=false;
@@ -236,6 +238,7 @@ export function App() {
     else await finishProjectOperation(value);
   }
   async function selectProject(selected: ProjectRef | null) {
+    navigationGeneration.current++;
     if(selected && !hasProjectAccess()){setError(providerSettings?.account.reason || "Verify a paid provider account in Definitions.");return;}
     setShowDefinitions(false);
     scope.current = selected?.project_id || "main";
@@ -260,7 +263,17 @@ export function App() {
       }
     }
   }
+  function openDefinitions() {
+    navigationGeneration.current++;
+    setShowDefinitions(true); setError("");
+  }
+  async function backFromDefinitions() {
+    navigationGeneration.current++;
+    setShowDefinitions(false);
+    if (!currentConversation) await selectProject(state.current.project);
+  }
   async function connect(restart = false) {
+    const navigation = navigationGeneration.current;
     setError("");
     try {
       const value = await (restart ? bridge.restart() : bridge.snapshot());
@@ -269,6 +282,7 @@ export function App() {
       if (value.connection === "ready") {
         const request=++providerRequest.current;
         const settings=await loadProviderSettings(request,"preferred_provider");
+        if(!settings)return;
         if(settings?.operation_id){
           const op=await bridge.operation(settings.operation_id);
           if(!mounted.current || request!==providerRequest.current)return;
@@ -281,8 +295,8 @@ export function App() {
         }
         if(settings?.project_access && hasProjectAccess()){
           try { await readRecents(); } catch (failure) { setError(errorText(failure)); }
-          await selectProject(state.current.project);
-        }else if(!state.current.project)await selectProject(null);
+          if(mounted.current && request===providerRequest.current && navigation===navigationGeneration.current)await selectProject(state.current.project);
+        }else if(!state.current.project && request===providerRequest.current && navigation===navigationGeneration.current)await selectProject(null);
         if(!settings?.operation_id && settings?.preferred_provider && (!settings.project_access || settings.account.expires_at!==null && settings.account.expires_at<=Date.now()/1000))void startProvider(false,undefined,settings.preferred_provider);
       } else setError(value.error || "The local backend is unavailable.");
     } catch (failure) { if (mounted.current) setError(errorText(failure)); }
@@ -518,10 +532,13 @@ export function App() {
   const currentOperation = conversation?.messages.filter(message => active(message.status)).at(-1)?.operation_id;
   const moreEntries = summary?.next_cursor !== null && summary?.next_cursor !== undefined
     ? <button type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more"}</button> : null;
-  const cards = Object.values(operations).filter(item => item.project && item.run && ["conversation", "execute"].includes(item.kind) && (item.project.project_id === project?.project_id || active(runStatuses[item.project.project_id + ":" + item.run.run_id]?.status || item.status))).filter((item,index,all) => all.findIndex(other => other.run?.run_id === item.run?.run_id) === index);
+  const cards = Object.values(operations).filter(item => item.project && ["conversation", "execute"].includes(item.kind) && (item.project.project_id === project?.project_id || active(item.run ? runStatuses[item.project.project_id + ":" + item.run.run_id]?.status || item.status : item.status))).filter((item,index,all) => !item.run || all.findIndex(other => other.project?.project_id === item.project?.project_id && other.run?.run_id === item.run?.run_id) === index);
   const accessReason=providerPending?"Verifying the provider account?":provider && provider!==providerSettings?.selected_provider?"Connect the selected provider in Definitions.":providerSettings?.account.expires_at!==null && providerSettings?.account.expires_at!==undefined && clock>=providerSettings.account.expires_at?"Provider subscription verification expired. Refreshing?":providerSettings?.account.reason || "Connect a paid provider account in Definitions to use projects.";
-  const toolbar = <div className="provider-toolbar"><span>{provider ? provider.charAt(0).toUpperCase()+provider.slice(1) : "No provider selected"}</span><button type="button" onClick={()=>{setShowDefinitions(true);setError("");}} disabled={!ready}>Definitions</button></div>;
+  const toolbar = <div className="provider-toolbar"><span>{provider ? provider.charAt(0).toUpperCase()+provider.slice(1) : "No provider selected"}</span><button type="button" onClick={openDefinitions} disabled={!ready}>Definitions</button></div>;
   const actions = <div className="run-cards">{cards.map(card => {
+    if (!card.run) return <section className="run-card" key={card.operation_id} aria-label={`Operation for ${card.project!.name}`}><strong>{card.kind === "execute" ? "Task operation" : "Conversation operation"} · {card.project!.name}</strong>
+      <p role="status">{card.status} · {card.phase}</p>{card.error && <p role="alert">{card.error}</p>}
+      {active(card.status) && <button onClick={() => void bridge.cancelOperation(card.operation_id).then(rememberOperation).catch(failure => setError(errorText(failure)))}>Cancel operation</button>}</section>;
     const target = {project: card.project!, run_id: card.run!.run_id};
     const key = target.project.project_id + ":" + target.run_id;
     const run = runStatuses[key];
@@ -548,15 +565,15 @@ export function App() {
         {showRecent && <div className="recents" role="group" aria-label="Recent projects">{recent.slice(0,10).map((entry, index) => <button key={entry.root + index} disabled={!entry.available || !projectAccess} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{entry.available ? entry.import_error || entry.status === "failed" ? "Import incomplete" : entry.root : "Unavailable — choose another folder"}</small></button>)}<button className="choose-other" disabled={!projectAccess || picking} onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
         <button onClick={() => void pick("import")} disabled={!projectAccess || picking}>Import Project</button>
       </>}</nav>
-      <footer><button onClick={()=>{setShowDefinitions(true);setError("");}} disabled={!ready}>Definitions</button><button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Connected" : "Connecting"}</small></footer>
+      <footer><button onClick={openDefinitions} disabled={!ready}>Definitions</button><button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Connected" : "Connecting"}</small></footer>
     </aside>}
-    <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>setShowDefinitions(false)} onUpdate={()=>{setError("");setModal("update");}}/> : <>
+    <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))} onUpdate={()=>{setError("");setModal("update");}}/> : <>
 {!ready && <div className="connection-state" role="status">{error || "Connecting to the local backend…"}<button onClick={() => void connect(true)}>Reconnect</button></div>}
       {picking && <p className="notice" role="status">Choose a local project folder. Cancel leaves the project unchanged.</p>}
       {notice && <p className="notice" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button></p>}
       {error && ready && <p className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}>×</button></p>}
       {importRecovery && <section className="notice" aria-label="Incomplete project import"><strong>Import incomplete · {importRecovery.project.name}</strong><p>{importRecovery.error}</p>{creationId && <p role="status">{operations[creationId]?.phase || "Working"}</p>}<div className="button-row"><button disabled={submitting || Boolean(creationId) || !projectAccess} onClick={() => void recoverImport("retry")}>Retry import</button>{importRecovery.project.status !== "ready" && <button disabled={submitting || Boolean(creationId)} onClick={() => void recoverImport("discard")}>Discard incomplete import</button>}</div></section>}
-      {!projectAccess && ready && <section className="notice" role="status">{accessReason}<button onClick={()=>setShowDefinitions(true)}>Open Definitions</button></section>}
+      {!projectAccess && ready && <section className="notice" role="status">{accessReason}<button onClick={openDefinitions}>Open Definitions</button></section>}
       {Object.values(operations).filter(op=>op.kind==="provider" && active(op.status)).map(op=><section className="notice" key={op.operation_id} role="status"><span>{op.phase}</span><button onClick={()=>void cancelProviderOperation(op.operation_id)}>Cancel connection</button></section>)}
       {project?.repository ? <p className="copy-note">Repository: <span title={project.repository}>{project.repository}</span></p> : project?.import_source && <p className="copy-note">Independent working copy · original source preserved at <span title={project.import_source}>{project.import_source}</span></p>}
       {project && !projectAccess ? <section className="project-lock"><h1>{project.name}</h1><p>Project access is locked until the provider account is verified.</p>{actions}</section> : <ConversationView key={currentConversation || scope.current} title={project ? `This is the ${project.name} project page` : "Welcome to Corinthos"} messages={conversation?.messages || []} busy={busy || !ready || !conversation || !executionAllowed} error={conversation?.omitted ? "Older messages were omitted from this bounded view." : undefined} onSend={message => void send(message)} onCancel={currentOperation ? () => void bridge.cancelOperation(currentOperation).then(rememberOperation).catch(failure => setError(errorText(failure))) : undefined} toolbar={toolbar} actions={actions} />}

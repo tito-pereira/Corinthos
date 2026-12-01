@@ -112,6 +112,7 @@ class _WindowsJob:
             function = getattr(self.api, name)
             function.argtypes, function.restype = arguments, result
         self.handle = self.api.CreateJobObjectW(None, None)
+        self._finished = False
         if not self.handle:
             raise OSError("Cannot create a private process job.")
         limits = _ExtendedLimits()
@@ -163,7 +164,7 @@ class _WindowsJob:
 
     def finish(self):
         if not self.handle:
-            return False
+            return self._finished
         try:
             if not self.api.TerminateJobObject(self.handle, 1):
                 return False
@@ -175,12 +176,14 @@ class _WindowsJob:
                 ):
                     return False
                 if accounting.ActiveProcesses == 0:
+                    self._finished = True
                     return True
                 if monotonic() >= deadline:
                     return False
                 sleep(0.01)
         finally:
-            self.close()
+            if self._finished:
+                self.close()
 
     def close(self):
         if self.handle:
@@ -216,7 +219,7 @@ class ManagedProcess:
     def finish(self):
         """Stop remaining owned descendants even when their parent exited normally."""
         with self._lock:
-            if self._finished is not None:
+            if self._finished is True:
                 return self._finished
             confirmed = False
             try:
@@ -239,7 +242,8 @@ class ManagedProcess:
                         sleep(0.01)
             except (OSError, subprocess.TimeoutExpired):
                 confirmed = False
-            self._finished = confirmed
+            if confirmed:
+                self._finished = True
             return confirmed
 
 
@@ -302,18 +306,20 @@ class _GuardedProcess:
 
     def finish(self):
         with self._lock:
-            if self._finished is not None:
+            if self._finished is True:
                 return self._finished
-            os.close(self._signal_fd)
             try:
-                self._finished = self.process.wait(timeout=7) == 0
-                if self._finished:
-                    self.returncode = int(os.read(self._result_fd, 32))
+                if self._signal_fd is not None:
+                    os.close(self._signal_fd)
+                    self._signal_fd = None
+                if self.process.wait(timeout=7) != 0:
+                    return False
+                self.returncode = int(os.read(self._result_fd, 32))
             except (OSError, ValueError, subprocess.TimeoutExpired):
-                self._finished = False
-            finally:
-                os.close(self._result_fd)
-            return self._finished
+                return False
+            os.close(self._result_fd)
+            self._finished = True
+            return True
 
 
 def _start_guarded(command, owner_fd, **kwargs):

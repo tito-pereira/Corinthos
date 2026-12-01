@@ -56,7 +56,9 @@ def _inputs(root):
     return hashlib.sha256(json.dumps(documents, sort_keys=True).encode()).hexdigest()
 
 
-def analyze_project(project, provider=None, *, cancelled=lambda: False, native_context=None):
+def analyze_project(
+    project, provider=None, *, cancelled=lambda: False, native_context=None, provider_binding=None
+):
     root = Path(project["root"])
     store = EngineStore(root)
     if not store.repository:
@@ -114,7 +116,7 @@ def analyze_project(project, provider=None, *, cancelled=lambda: False, native_c
                 command = NativeProvider.from_capture(native_context)
             else:
                 command = command_for(provider)
-            response = provider_for(command, name=provider).run(
+            response = provider_for(command, name=provider, binding=provider_binding).run(
                 request, str(store.source_root), cancelled=cancelled
             )
             engine.result(request["request_id"], response)

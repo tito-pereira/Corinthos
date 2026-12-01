@@ -203,8 +203,8 @@ def test_gemini_active_turn_cancellation_sends_session_cancel_and_reaps_peer(tmp
             peers.append(peer)
             return peer
 
-        def send(self, value):
-            super().send(value)
+        def send(self, value, **kwargs):
+            super().send(value, **kwargs)
             sent.append(value)
 
     monkeypatch.setattr(gemini, "JsonPeer", RecordingPeer)

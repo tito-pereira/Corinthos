@@ -8,12 +8,15 @@ from corinthos import provider_service
 from corinthos.errors import IntegrityError
 from corinthos.provider_settings import PROVIDERS, ProviderSettings
 
+_FINDINGS_LIMIT = 1_000_000
+
 
 def result_schema(stage):
     properties = {
         "status": {"type": "string", "enum": ["success", "changes-needed", "blocked"]},
         "report": {"type": "string", "maxLength": 1_000_000},
         "instructions": {"type": ["string", "null"]},
+        "findings_json": {"type": ["string", "null"], "maxLength": _FINDINGS_LIMIT},
     }
     if stage in {"add-group", "create-steps-list"}:
         fields = ("title",) if stage == "add-group" else ("title", "description", "acceptance")
@@ -114,8 +117,13 @@ class NativeProvider:
         ):
             raise IntegrityError("The request's model does not match its admitted model settings.")
         prompt = (
-            "Execute this Corinthos phase in the supplied worktree. Follow its instructions and preserve the supplied source, context and action-evidence bindings. Return the required structured result; never invent completed checks or tool receipts.\n\nRequest:\n"
+            "Execute this Corinthos phase in the supplied worktree. Follow its instructions and preserve the supplied source, context and action-evidence bindings. Return the required structured result; never invent completed checks or tool receipts. For blocked or changes-needed results, use empty arrays for any required tasks/groups fields. Encode optional JSON evidence as a JSON string in findings_json, or null when absent.\n\nRequest:\n"
             + json.dumps(request, ensure_ascii=True)
+        )
+        options = (
+            {"read_only": True}
+            if self.name == "codex" and request["stage"] == "analyze-project"
+            else {}
         )
         result = provider_service._adapter(self.name).complete(
             access["command"],
@@ -127,8 +135,23 @@ class NativeProvider:
             cancelled=cancelled,
             owner_fd=owner_fd,
             timeout=self.timeout,
+            **options,
         )
-        response = validate_response(result.get("structured_output"))
+        response = dict(validate_response(result.get("structured_output")))
+        findings_json = response.pop("findings_json", None)
+        if findings_json is not None:
+            if not isinstance(findings_json, str) or len(findings_json) > _FINDINGS_LIMIT:
+                raise ValueError("Native findings must be bounded JSON text.")
+            findings = json.loads(findings_json)
+            if "findings" in response and response["findings"] != findings:
+                raise ValueError("Native findings fields disagree.")
+            response["findings"] = findings
+        if response["status"] != "success":
+            for field in ("tasks", "groups"):
+                if field in response:
+                    if response[field] != []:
+                        raise ValueError("Native proposals require a successful result.")
+                    response.pop(field)
         response = {**response, "usage": _usage(result.get("usage")), "model": result.get("model")}
         if response["usage"] is None:
             response.pop("usage")

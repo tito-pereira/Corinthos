@@ -260,6 +260,8 @@ def _start(kind, payload, *, project=None):
                 if kind == "conversation"
                 else NativeProvider(provider).capture_data,
             }
+        elif provider:
+            payload = {**payload, "provider_binding": require_dispatch()}
     with file_lock(_home() / "dispatch.lock"):
         paths = (
             sorted((_home() / "operations").glob("*.json"), key=lambda p: p.stat().st_mtime)
@@ -679,6 +681,7 @@ def _creation_work(identity, op):
                 payload.get("provider"),
                 cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
                 native_context=payload.get("native_context"),
+                provider_binding=payload.get("provider_binding"),
             )
 
         _change_op(identity, phase="Importing project")
@@ -883,12 +886,16 @@ def _conversation_work(identity, op):
     )
     prompt = f"You are the Corinthos conversation agent.\n{context}\n\nConversation:\n{history}\n\nUser: {op['payload']['message']}\nRespond directly in readable text. Use the isolated workspace for project work; applying changes to the canonical project is a separate explicit user action."
     native_context = op["payload"].get("native_context")
-    if native_context is not None:
+    binding = (
+        native_context["binding"]
+        if native_context is not None
+        else op["payload"].get("provider_binding")
+    )
+    if binding is not None:
         from corinthos.provider_service import ensure_dispatch
 
         ensure_dispatch(
-            op["payload"]["provider"],
-            native_context["binding"],
+            binding=binding,
             cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
         )
     run = runtime.start(
@@ -898,6 +905,7 @@ def _conversation_work(identity, op):
         prepared_prompt=prompt,
         claims=_claims_for(value["root"]) if value["kind"] == "project" else [],
         provider_context=native_context,
+        provider_binding=op["payload"].get("provider_binding"),
     )
     _update_message(value["conversation_id"], identity, run_id=run["run_id"], status="RUNNING")
     try:
@@ -1113,6 +1121,7 @@ def _task_work(identity, op):
             on_started=started,
             cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
             native_context=op["payload"].get("native_context"),
+            provider_binding=op["payload"].get("provider_binding"),
         )
         _check_cancel(identity)
         if result["status"] != "success":
@@ -1135,10 +1144,19 @@ def _task_work(identity, op):
         ),
         None,
     )
+    if existing is None and op["payload"].get("provider_binding") is not None:
+        from corinthos.provider_service import ensure_dispatch
+
+        ensure_dispatch(
+            binding=op["payload"]["provider_binding"],
+            cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
+        )
     run = existing or runtime.start(
         project["root"],
         "orchestrator",
         provider=op["payload"]["provider"],
+        provider_context=op["payload"].get("native_context"),
+        provider_binding=op["payload"].get("provider_binding"),
         claims=_CLAIMS,
         instruction="Execute or resume this project's selected implementation groups using its local orchestrator skill. Selected groups: "
         + ", ".join(

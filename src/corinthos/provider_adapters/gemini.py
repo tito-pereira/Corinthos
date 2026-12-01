@@ -154,7 +154,8 @@ def _prompt(peer, session, text):
     except CancelledError:
         try:
             peer.send(
-                {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}
+                {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}},
+                allow_cancelled=True,
             )
         except (OSError, ValueError):
             pass

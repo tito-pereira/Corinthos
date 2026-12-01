@@ -244,23 +244,22 @@ def complete(
     *,
     reasoning_effort=None,
     schema=None,
+    read_only=False,
     cancelled=lambda: False,
     owner_fd=None,
     timeout=3600,
 ):
     _text(model, "selected model")
     command = _prefix(executable) + [
-        "--ask-for-approval",
-        "never",
         "exec",
         "--json",
-        "--sandbox",
-        "workspace-write",
         "--skip-git-repo-check",
         "--ephemeral",
         "--model",
         model,
     ]
+    if read_only:
+        command += ["--sandbox", "read-only"]
     if reasoning_effort is not None:
         _text(reasoning_effort, "selected reasoning effort", 32)
         command += ["-c", "model_reasoning_effort=" + json.dumps(reasoning_effort)]
