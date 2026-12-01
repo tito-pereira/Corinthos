@@ -19,10 +19,19 @@ describe("current GUI contracts", () => {
   it("collects bounded Atlas pages without losing overflow projects", async () => {
     const first = {...project,available:true,atlas_slot:0};
     const overflow = {...project,project_id:"retained-overflow",available:false,atlas_slot:null};
-    invoke.mockResolvedValueOnce({ok:true,value:{projects:[first],base:"C:/Projects",capacity:48,next_cursor:1,total:2}})
-      .mockResolvedValueOnce({ok:true,value:{projects:[first,overflow],base:"C:/Projects",capacity:48,next_cursor:null,total:2}});
+    invoke.mockResolvedValueOnce({ok:true,value:{projects:[first],base:"C:/Projects",capacity:48,next_cursor:1,total:2,revision:"stable"}})
+      .mockResolvedValueOnce({ok:true,value:{projects:[overflow],base:"C:/Projects",capacity:48,next_cursor:null,total:2,revision:"stable"}});
     expect(await bridge.atlas()).toEqual({projects:[first,overflow],base:"C:/Projects",capacity:48});
-    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.atlas",params:{cursor:1}});
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.atlas",params:{cursor:1,revision:"stable"}});
+  });
+  it("restarts Atlas pagination when catalog membership changes between pages", async () => {
+    const old = {...project,project_id:"old-project",available:true,atlas_slot:0};
+    const current = {...project,project_id:"current-project",available:true,atlas_slot:1};
+    invoke.mockResolvedValueOnce({ok:true,value:{projects:[old],base:"C:/Projects",capacity:48,next_cursor:1,revision:"old"}})
+      .mockResolvedValueOnce({ok:true,value:{projects:[],base:"C:/Projects",capacity:48,next_cursor:null,revision:"current",changed:true}})
+      .mockResolvedValueOnce({ok:true,value:{projects:[current],base:"C:/Projects",capacity:48,next_cursor:null,revision:"current"}});
+    expect(await bridge.atlas()).toEqual({projects:[current],base:"C:/Projects",capacity:48});
+    expect(invoke).toHaveBeenCalledTimes(3);
   });
   it("uses native provider selection and account-aware model settings", async () => {
     invoke.mockResolvedValue(null);

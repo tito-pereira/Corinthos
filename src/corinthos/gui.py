@@ -2,10 +2,12 @@
 """Bounded desktop interactions composed from the shared workspace/runtime."""
 
 import ctypes
+import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -175,21 +177,44 @@ def projects():
     return result
 
 
-def atlas(cursor=0):
+def atlas(cursor=0, revision=None):
     from corinthos.projects import ProjectCatalog
 
+    if type(cursor) is not int or cursor < 0:
+        raise IntegrityError("Select a valid Atlas page cursor.")
     snapshot = ProjectCatalog().atlas()
     total = len(snapshot["projects"])
-    if type(cursor) is not int or not 0 <= cursor <= total:
-        raise IntegrityError("Select a valid Atlas page cursor.")
+    current_revision = hashlib.sha256(
+        json.dumps(
+            [(project["project_id"], project["atlas_slot"]) for project in snapshot["projects"]],
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
     entries = []
-    result = {**snapshot, "projects": entries, "next_cursor": None, "total": total}
+    result = {
+        **snapshot,
+        "projects": entries,
+        "next_cursor": None,
+        "total": total,
+        "revision": current_revision,
+    }
+    if (cursor > 0 or revision is not None) and revision != current_revision:
+        return {**result, "changed": True}
+    if cursor > total:
+        raise IntegrityError("Select a valid Atlas page cursor.")
     for index, row in enumerate(snapshot["projects"][cursor:], start=cursor):
         try:
             value = {**project_ref(row["root"]), "available": True}
             if value["project_id"] != row["project_id"]:
                 raise ConflictError("The Atlas project identity has changed.")
-        except (KeyError, OSError, ValueError, IntegrityError, ConflictError):
+        except (
+            KeyError,
+            OSError,
+            ValueError,
+            sqlite3.DatabaseError,
+            IntegrityError,
+            ConflictError,
+        ):
             value = {
                 "project_id": row["project_id"],
                 "root": row["root"],

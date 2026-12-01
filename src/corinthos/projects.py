@@ -219,7 +219,7 @@ class ProjectCatalog:
         for row in self._rows():
             try:
                 values.append(self.get(row["project_id"]))
-            except (ValueError, OSError):
+            except (ValueError, OSError, sqlite3.DatabaseError):
                 values.append(
                     {
                         "project_id": row["project_id"],

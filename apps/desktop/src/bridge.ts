@@ -97,17 +97,23 @@ async function gui<T>(method: string, params: object): Promise<T> {
   return reply.value;
 }
 async function atlas(): Promise<AtlasSnapshot> {
-  type Page = AtlasSnapshot & { next_cursor?: number | null };
-  let page = await gui<Page>("gui.atlas", {});
-  const projects = new Map(page.projects.map(project => [project.project_id, project]));
-  const cursors = new Set<number>();
-  while (page.next_cursor !== null && page.next_cursor !== undefined) {
-    if (cursors.has(page.next_cursor)) throw new Error("Project list changed while loading. Try again.");
-    cursors.add(page.next_cursor);
-    page = await gui<Page>("gui.atlas", {cursor:page.next_cursor});
-    for (const project of page.projects) projects.set(project.project_id, project);
+  type Page = AtlasSnapshot & { next_cursor?: number | null; revision?: string; changed?: boolean };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let page = await gui<Page>("gui.atlas", {});
+    const revision = page.revision;
+    const projects = new Map(page.projects.map(project => [project.project_id, project]));
+    const cursors = new Set<number>();
+    let changed = false;
+    while (page.next_cursor !== null && page.next_cursor !== undefined) {
+      if (cursors.has(page.next_cursor)) throw new Error("Project list changed while loading. Try again.");
+      cursors.add(page.next_cursor);
+      page = await gui<Page>("gui.atlas", {cursor:page.next_cursor,...(revision ? {revision} : {})});
+      if (page.changed || page.revision !== revision) { changed = true; break; }
+      for (const project of page.projects) projects.set(project.project_id, project);
+    }
+    if (!changed) return {projects:[...projects.values()],base:page.base,capacity:page.capacity};
   }
-  return {projects:[...projects.values()],base:page.base,capacity:page.capacity};
+  throw new Error("Project list changed while loading. Try again.");
 }
 export const bridge = {
   snapshot: () => invoke<BackendSnapshot>("backend_snapshot"),

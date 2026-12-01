@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
+import sqlite3
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -224,9 +225,9 @@ def test_gui_atlas_pages_large_metadata_without_hiding_projects(catalog, monkeyp
         lambda _: {"projects": projects, "base": str(catalog.directory), "capacity": 48},
     )
     monkeypatch.setattr(gui, "project_ref", lambda root: by_root[root])
-    cursor, seen, pages = 0, [], 0
+    cursor, revision, seen, pages = 0, None, [], 0
     while True:
-        page = gui.atlas(cursor=cursor)
+        page = gui.atlas(cursor=cursor, revision=revision)
         assert len(json.dumps(page).encode()) <= 48000
         assert page["total"] == 50
         seen.extend(project["project_id"] for project in page["projects"])
@@ -235,6 +236,83 @@ def test_gui_atlas_pages_large_metadata_without_hiding_projects(catalog, monkeyp
             break
         assert page["next_cursor"] > cursor
         cursor = page["next_cursor"]
+        revision = page["revision"]
     assert pages > 1
     assert seen == [project["project_id"] for project in projects]
     assert len(set(seen)) == 50
+
+
+def test_corrupt_project_database_preserves_its_tile_and_other_projects(catalog):
+    broken = catalog.create("Broken", atlas_slot=2)
+    healthy = catalog.create("Healthy", atlas_slot=5)
+    database = Path(broken["root"]) / "agents/state/application.sqlite3"
+    corruption = b"This is not a SQLite database."
+    database.write_bytes(corruption)
+
+    page = gui.atlas()
+    projects = {project["project_id"]: project for project in page["projects"]}
+    assert projects[broken["project_id"]]["available"] is False
+    assert projects[broken["project_id"]]["atlas_slot"] == 2
+    assert projects[healthy["project_id"]]["available"] is True
+    assert projects[healthy["project_id"]]["atlas_slot"] == 5
+    assert database.read_bytes() == corruption
+
+
+def test_project_database_corruption_after_catalog_snapshot_is_unavailable(catalog, monkeypatch):
+    created = catalog.create("Race", atlas_slot=3)
+    snapshot = catalog.atlas()
+    monkeypatch.setattr(ProjectCatalog, "atlas", lambda _: snapshot)
+
+    def corrupt_read(root):
+        raise sqlite3.DatabaseError("file is not a database")
+
+    monkeypatch.setattr(gui, "project_ref", corrupt_read)
+    page = gui.atlas()
+    assert page["projects"][0]["project_id"] == created["project_id"]
+    assert page["projects"][0]["available"] is False
+    assert page["projects"][0]["atlas_slot"] == 3
+
+
+def test_changed_catalog_rejects_stale_page_offsets(catalog, monkeypatch):
+    projects = [
+        {
+            "project_id": str(UUID(int=index + 1)),
+            "root": str(catalog.directory / str(index)),
+            "name": f"Project {index}",
+            "description": "\U0001f600" * 512,
+            "workspace_format": 1,
+            "atlas_slot": index,
+        }
+        for index in range(24)
+    ]
+    by_root = {project["root"]: project for project in projects}
+    monkeypatch.setattr(
+        ProjectCatalog,
+        "atlas",
+        lambda _: {"projects": projects.copy(), "base": str(catalog.directory), "capacity": 48},
+    )
+    monkeypatch.setattr(gui, "project_ref", lambda root: by_root[root])
+    first = gui.atlas()
+    assert first["next_cursor"] is not None
+    projects.pop(0)
+    changed = gui.atlas(cursor=first["next_cursor"], revision=first.get("revision"))
+    assert changed["changed"] is True
+    assert changed["projects"] == [] and changed["next_cursor"] is None
+    assert changed["revision"] != first["revision"]
+
+
+def test_missing_revision_cannot_read_a_later_page(catalog):
+    catalog.create("First")
+    page = gui.atlas(cursor=1)
+    assert page["changed"] is True
+    assert page["projects"] == []
+
+
+def test_catalog_deletion_reports_revision_change_before_cursor_upper_bound(catalog):
+    created = catalog.create("Removed by another operation")
+    initial = gui.atlas()
+    with catalog._connect() as db:
+        db.execute("DELETE FROM projects WHERE project_id=?", (created["project_id"],))
+    page = gui.atlas(cursor=initial["total"], revision=initial["revision"])
+    assert page["changed"] is True
+    assert page["projects"] == [] and page["total"] == 0
