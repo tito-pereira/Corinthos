@@ -1,6 +1,12 @@
 ﻿# Desktop guide
 
-Corinthos has Main, Project and Definitions pages. Main shows `Welcome to Corinthos`; Project shows `This is the X project page` using its actual name. Definitions has no left sidebar; it contains blank Language, an inert Dark Mode switch and Providers. Update remains accessible from Definitions and the Main/Project sidebar.
+Corinthos uses Atlas as its desktop identity: a white and grayscale isometric world built from the supplied Central Tile, Project Tile, Open Slot and wordmark artwork. The central temple selects Main, while a project tile selects that project's actions and conversation. The bottom conversation dock retains Main/project identity and an expandable transcript. Definitions is the bottom-left icon; it contains blank Language, an inert Dark Mode switch and Providers. Update remains accessible beside Definitions and from its page.
+
+## Explore Atlas
+
+Left-click a tile to select it. Left-click and drag to pan; a drag does not activate a tile. Scroll up/down to zoom within bounds, or use the zoom/recenter controls. The canvas also accepts arrow keys, plus/minus and Home while focused, and tiles retain normal keyboard button activation.
+
+The centre is level 1. The next three rings contain 8, 16 and 24 project cells, giving 48 project slots through level 4. Only when the current ring is full do the next ring's Open Slots appear. Clicking an Open Slot offers Create Project and Import Project; creation/import retains that selected position. A tile's position is stored in global SQLite and does not change with recent-project ordering. Unavailable projects keep their occupied positions; existing excess projects remain accessible in the project directory with no assigned cell. New managed creation/import respects capacity. Retained legacy `project init` remains a compatibility interface.
 
 ## Provider and conversations
 
@@ -16,7 +22,7 @@ Requests are asynchronous and cancellable. Output is bounded to 1 MiB; runs defa
 
 Create Project retains name and description fields, with optional repository-folder selection. After paid-account verification, it calls the shared deterministic Python operation without a model call. Managed context/testing/state live in the application's data area, while the selected repository remains external. Missing fields, unsafe paths and identity conflicts are reported. Creation preserves existing contents and can prepare a project before its repository is selected.
 
-Resume displays at most ten recent entries and always offers `...` / `Choose Other`. Unavailable hints are distinct from valid projects. Choose Other and Import use the owned local Windows folder browser. Selecting an inner source directory resolves its enclosing Corinthos workspace, retaining that workspace's instructions and skills.
+Atlas's project directory includes all known managed and registered legacy projects, with unavailable entries distinct from valid ones. Its bounded metadata pages are collected by the desktop; the old ten-recents API remains a compatibility surface. Choose Other and Import use the owned local Windows folder browser. Selecting an inner source directory resolves its enclosing Corinthos workspace, retaining that workspace's instructions and skills.
 
 Import selects an external repository and opens a description form. Python registers its path, preserves the description in PROJECT.md and performs graph-first technical analysis. The connected native provider can complement structural findings; static import executes no repository scripts and makes no source copy. Incomplete imports remain visible with Retry and controlled Discard; retry keeps the identity/progress, and a failed re-import retains the last good project. Authored context is preserved and generated changes become proposals when needed. See [managed projects](managed-projects.md).
 

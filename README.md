@@ -2,7 +2,7 @@
 
 Corinthos is a local Python application with a reusable LangGraph workflow core, SQLite project memory, Ponytail engineering guidance, Graphify code retrieval and passive usage/timing reports. One installation serves multiple independent projects.
 
-The desktop provides Main, Project and Definitions pages, with native coding-provider connections, global model tiers and installed-app Update. The internal core has its own explicit CLI and data namespace. Legacy `.corinthos` and `.nukytera` project state is preserved; no automatic migration is supplied.
+The desktop is Atlas: a monochrome isometric project world with a central Main tile, expanding project rings and a bottom conversation dock. Project tiles expose Idea List, Task List and Execute Task; Definitions sits at the lower left with native provider connections, global model tiers and installed-app Update. The internal core has its own explicit CLI and data namespace. Legacy `.corinthos` and `.nukytera` project state is preserved; no automatic migration is supplied.
 
 ## Start from source
 
@@ -43,7 +43,7 @@ Relevant skills and workflows explicitly load pinned Ponytail instruction bodies
 
 Built-in adapters translate structured engine requests and conversations through Claude, Codex, Gemini and Grok's native clients. Definitions discovers installed tools, verifies eligible paid access and stores High/Medium/Low model mappings in global SQLite; project Markdown does not override them. First launch selects no provider, and successful connections are remembered. Controlled processes verify all four protocols; live acceptance is Codex-only. See [provider connections](docs/providers.md) and [manual core use](docs/internal-engine.md).
 
-Passive reports distinguish reported, estimated and unavailable usage, operation timing, retries and waiting evidence. Telemetry does not decide task outcomes. Dynamic group admission, per-merge updater scheduling, hosted schedules, Atlas and default evaluator twins remain outside this implementation.
+Passive reports distinguish reported, estimated and unavailable usage, operation timing, retries and waiting evidence. Telemetry does not decide task outcomes. Atlas currently visualizes projects and their actions; agent-performance trees, dynamic group admission, per-merge updater scheduling, hosted schedules and default evaluator twins remain future work.
 
 For a separate copy containing only the engine and manual skills, run `python tools/export_internal_engine.py <new-empty-folder>` from the maintained repository. The exporter excludes the GUI, `.git`, developer environments and project/runtime data, and retains license notices and file hashes. See [third-party attribution](docs/third-party.md).
 
