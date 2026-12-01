@@ -83,6 +83,65 @@ def test_source_install_pins_complete_core_dependencies():
     )
 
 
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell installation inventory")
+def test_complete_installation_inventory_round_trips_above_256_kib(tmp_path):
+    script = r"""
+$ErrorActionPreference = 'Stop'
+. ./platform/windows/common.ps1
+. ./platform/windows/distribution.ps1
+$root = $env:CORINTHOS_MARKER_TEST
+[void][IO.Directory]::CreateDirectory((Join-Path $root 'resources'))
+[IO.File]::WriteAllText((Join-Path $root 'resources/artifacts.json'), '{}')
+function Get-SetupInventory {
+    1..5000 | ForEach-Object { 'file:app\dependency\module_{0:d5}\long_distribution_file_name.py' -f $_ }
+}
+Write-InstallManifest $root staged '0.1.0' $root
+$bytes = [IO.FileInfo]::new((Join-Path $root 'installation.json')).Length
+$staged = Read-InstallManifest $root
+Write-InstallManifest $root installed '0.1.0' $root
+$installed = Read-InstallManifest $root
+@{ bytes=$bytes; staged=$staged.state; installed=$installed.state; entries=$installed.entries.Count } | ConvertTo-Json -Compress
+"""
+    value = json.loads(
+        subprocess.check_output(
+            [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script],
+            cwd=ROOT,
+            env={**os.environ, "CORINTHOS_MARKER_TEST": str(tmp_path)},
+            text=True,
+        )
+    )
+    assert 256 * 1024 < value["bytes"] < 4 * 1024 * 1024
+    assert value["staged"] == "staged"
+    assert value["installed"] == "installed"
+    assert value["entries"] == 5001
+
+
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell installation inventory")
+def test_oversized_inventory_is_rejected_before_marker_publication(tmp_path):
+    script = r"""
+$ErrorActionPreference = 'Stop'
+. ./platform/windows/common.ps1
+. ./platform/windows/distribution.ps1
+$root = $env:CORINTHOS_MARKER_TEST
+[void][IO.Directory]::CreateDirectory((Join-Path $root 'resources'))
+[IO.File]::WriteAllText((Join-Path $root 'resources/artifacts.json'), '{}')
+function Get-SetupInventory { 'file:' + ('x' * 4MB) }
+try { Write-InstallManifest $root staged '0.1.0' $root; throw 'Oversized inventory was published.' }
+catch { if ($_.Exception.Message -notlike '*installation marker is oversized*') { throw } }
+if ([IO.File]::Exists((Join-Path $root 'installation.json'))) { throw 'Rejected inventory replaced the marker.' }
+[IO.File]::WriteAllText((Join-Path $root 'installation.json'), ('x' * (4MB + 1)))
+try { Read-InstallManifest $root; throw 'Oversized marker was accepted.' }
+catch { if ($_.Exception.Message -notlike '*installation marker is oversized*') { throw } }
+exit 0
+"""
+    subprocess.run(
+        [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script],
+        cwd=ROOT,
+        env={**os.environ, "CORINTHOS_MARKER_TEST": str(tmp_path)},
+        check=True,
+    )
+
+
 def test_machine_update_finish_retains_ready_candidate_without_admin(tmp_path, monkeypatch):
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "programs"))
     engine = tmp_path / "programs/Corinthos/engine"

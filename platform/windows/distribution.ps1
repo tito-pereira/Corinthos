@@ -242,7 +242,11 @@ function Write-InstallManifest([string] $Install, [string] $State, [string] $Ver
         artifact_manifest_sha256 = (Get-FileHash -LiteralPath (Join-Path $Install 'resources\artifacts.json')).Hash.ToLowerInvariant()
         entries = @($entries | Sort-Object)
     }
-    [IO.File]::WriteAllText($temporary, ($value | ConvertTo-Json))
+    $json = $value | ConvertTo-Json
+    if ([Text.Encoding]::UTF8.GetByteCount($json) -gt $script:MaxInstallationMarkerBytes) {
+        throw 'The Corinthos installation marker is oversized. The candidate was not published.'
+    }
+    [IO.File]::WriteAllText($temporary, $json)
     if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
     else { [IO.File]::Move($temporary, $path) }
 }

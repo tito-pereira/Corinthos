@@ -12,6 +12,8 @@ from pathlib import Path
 from corinthos import __version__
 from corinthos.filesystem import is_link
 
+MAX_INSTALLATION_MARKER = 4 * 1024 * 1024
+
 
 def plain_path(path: Path, *, file: bool = False) -> None:
     for current in (*reversed(path.parents), path):
@@ -94,7 +96,7 @@ def client_runtime():
         plain_path(path, file=True)
         marker = root / "installation.json"
         plain_path(marker, file=True)
-        if marker.stat().st_size > 256 * 1024:
+        if marker.stat().st_size > MAX_INSTALLATION_MARKER:
             raise RuntimeError("The Corinthos installation marker is invalid.")
         value = json.loads(marker.read_bytes())
         if (

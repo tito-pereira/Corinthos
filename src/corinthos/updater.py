@@ -17,7 +17,13 @@ from uuid import uuid4
 
 from corinthos import __version__, user_state
 from corinthos.filesystem import is_link
-from corinthos.runtime_gate import administrator, installation_root, installation_scope, plain_path
+from corinthos.runtime_gate import (
+    MAX_INSTALLATION_MARKER,
+    administrator,
+    installation_root,
+    installation_scope,
+    plain_path,
+)
 from corinthos.update_manifest import (
     MAX_ARCHIVE,
     MAX_MANIFEST,
@@ -202,7 +208,7 @@ def _installed():
         raise UpdateError("NOT_INSTALLED")
     marker = root / "installation.json"
     plain_path(marker, file=True)
-    value = strict_json(read_bounded(marker, 256 * 1024), 256 * 1024)
+    value = strict_json(read_bounded(marker, MAX_INSTALLATION_MARKER), MAX_INSTALLATION_MARKER)
     if (
         value.get("schema") != 1
         or value.get("owner") != "corinthos-core"
@@ -384,7 +390,7 @@ def _finish_host(record):
         previous = install.parent / ".Corinthos-previous"
         marker = previous / "installation.json"
         plain_path(marker, file=True)
-        value = strict_json(read_bounded(marker, 256 * 1024), 256 * 1024)
+        value = strict_json(read_bounded(marker, MAX_INSTALLATION_MARKER), MAX_INSTALLATION_MARKER)
         if (
             value.get("schema") != 1
             or value.get("owner") != "corinthos-core"

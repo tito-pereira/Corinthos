@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 $script:CorinthosScope = 'User'
+$script:MaxInstallationMarkerBytes = 4MB
 
 function Select-CorinthosScope([string] $Scope) {
     if (!$Scope) {
@@ -134,8 +135,11 @@ function Enter-CorinthosSetup {
 function Read-InstallManifest([string] $Directory) {
     $marker = Join-Path $Directory 'installation.json'
     Assert-PlainPath $marker
-    if (![IO.File]::Exists($marker) -or [IO.FileInfo]::new($marker).Length -gt 256KB) {
+    if (![IO.File]::Exists($marker)) {
         throw "The directory has no Corinthos installation marker. Check $Directory."
+    }
+    if ([IO.FileInfo]::new($marker).Length -gt $script:MaxInstallationMarkerBytes) {
+        throw "The Corinthos installation marker is oversized. Check $Directory."
     }
     $value = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($value.owner -cne 'corinthos-core' -or $value.schema -ne 1 -or
