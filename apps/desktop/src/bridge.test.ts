@@ -7,6 +7,24 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 const project: ProjectRef = {root: "C:/original", project_id: "origin", workspace_format: 1, name: "Original", description: ""};
 beforeEach(() => invoke.mockReset());
 describe("current GUI contracts", () => {
+  it("uses native provider selection and account-aware model settings", async () => {
+    invoke.mockResolvedValue(null);
+    expect(await bridge.selectProviderExecutable()).toBeNull();
+    expect(invoke).toHaveBeenLastCalledWith("select_provider_executable");
+    invoke.mockResolvedValue({ok:true,value:{}});
+    await bridge.providerSettings();
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.providers.get",params:{}});
+    await bridge.providerConnect("codex");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.provider.connect",params:{provider:"codex"}});
+    await bridge.providerConnect("gemini","C:/Tools/gemini.js");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.provider.connect",params:{provider:"gemini",executable:"C:/Tools/gemini.js"}});
+    await bridge.providerRefresh("codex");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.provider.refresh",params:{provider:"codex"}});
+    await bridge.providerSetModel("codex","High","canonical-model",null,"generation-one");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.provider.models.set",params:{provider:"codex",tier:"High",model:"canonical-model",reasoning_effort:null,generation:"generation-one"}});
+    await bridge.providerDisconnect();
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.provider.disconnect",params:{}});
+  });
   it("preserves native picker cancellation", async () => {
     invoke.mockResolvedValue(null);
     expect(await bridge.selectProjectDirectory()).toBeNull();

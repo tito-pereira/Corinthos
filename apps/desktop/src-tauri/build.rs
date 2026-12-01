@@ -7,6 +7,7 @@ fn main() {
             "workspace_request",
             "restart_backend",
             "select_project_directory",
+            "select_provider_executable",
             "finish_update",
         ]),
     ))

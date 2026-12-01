@@ -3,19 +3,27 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import type { ProviderSettingsSnapshot } from "./bridge";
 const { invoke, listen } = vi.hoisted(() => ({invoke: vi.fn(), listen: vi.fn()}));
 vi.mock("@tauri-apps/api/core", () => ({invoke}));
 vi.mock("@tauri-apps/api/event", () => ({listen}));
 const project = {root:"C:/Fixture",project_id:"fixture",workspace_format:1,name:"Fixture",description:"Description"};
+function providerSnapshot(): ProviderSettingsSnapshot {
+  const checked = Date.now()/1000;
+  return {preferred_provider:"codex",selected_provider:"codex",generation:"connection-one",providers:["claude","codex","gemini","grok"].map(provider=>({provider,installed:provider==="codex",entrypoint:provider==="codex"?"C:/Tools/codex.exe":null,error:null})),account:{project_access:true,state:"paid",reason:"Paid subscription verified.",provider:"codex",generation:"connection-one",checked_at:checked,expires_at:checked+300,plan:"pro"},project_access:true,execution_allowed:true,models:[{id:"account-model",label:"Account model",reasoning_efforts:[],default_effort:null,is_default:true}],tiers:{High:{model:"account-model",reasoning_effort:null,recommended_model:"account-model"},Medium:{model:"account-model",reasoning_effort:null,recommended_model:"account-model"},Low:{model:"account-model",reasoning_effort:null,recommended_model:"account-model"}},usage:[]};
+}
+let settings: ReturnType<typeof providerSnapshot>;
 let host: HTMLDivElement, root: Root;
 const environment = globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean};
 beforeEach(() => {
   environment.IS_REACT_ACT_ENVIRONMENT=true;
+  settings=providerSnapshot();
   vi.resetAllMocks();listen.mockResolvedValue(()=>undefined);
   invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
     if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:["gui.projects","update.status"]},providers:{providers:[{provider:"local",command:[],available:true}]}};
     if(command==="select_project_directory")return"C:/Fixture/repo";
-    const value=args?.method==="gui.projects"?{base:"C:/Projects",projects:Array.from({length:12},(_,index)=>({...project,root:"C:/Project"+index,project_id:"id"+index,name:"Project"+index,available:true}))}
+    const value=args?.method==="gui.providers.get"?settings
+      :args?.method==="gui.projects"?{base:"C:/Projects",projects:Array.from({length:12},(_,index)=>({...project,root:"C:/Project"+index,project_id:"id"+index,name:"Project"+index,available:true}))}
       :args?.method==="gui.open"?project
       :args?.method==="gui.conversation.open"?{conversation_id:args.params.project?"project-conversation":"main-conversation",kind:args.params.project?"project":"main",project:args.params.project,messages:[],omitted:0}
       :args?.method==="gui.runs"?{runs:[]}
@@ -30,7 +38,7 @@ afterEach(async()=>{await act(async()=>root.unmount());host.remove();environment
 async function render(){await act(async()=>{root.render(<App/>);await new Promise(resolve=>setTimeout(resolve,0));});}
 function button(text:string){const found=Array.from(host.querySelectorAll("button")).find(node=>node.textContent?.trim()===text);if(!found)throw new Error("Missing "+text);return found;}
 async function click(text:string){await act(async()=>{button(text).click();await new Promise(resolve=>setTimeout(resolve,0));});}
-describe("two-page GUI",()=>{
+describe("project GUI and Definitions",()=>{
   it("opens Main without project work and anchors Update",async()=>{
     await render();expect(host.textContent).toContain("Welcome to Corinthos");expect(host.querySelector(".sidebar footer")?.textContent).toContain("Update");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
@@ -53,18 +61,81 @@ describe("two-page GUI",()=>{
     await click("Execute Task");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
   });
-  it("creates without requiring a configured provider",async()=>{
+  it("locks project actions without verified paid access and keeps Definitions and Update available",async()=>{
+    settings={...settings,preferred_provider:null,selected_provider:null,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"unknown",reason:"Verify your subscription."}};
+    await render();
+    expect(button("Create Project").disabled).toBe(true);
+    expect(button("Resume Project").disabled).toBe(true);
+    expect(button("Import Project").disabled).toBe(true);
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.projects")).toBe(false);
+    await click("Definitions");
+    expect(host.querySelector(".sidebar")).toBeNull();
+    expect(host.textContent).toContain("Language");
+    expect(host.textContent).toContain("Dark Mode");
+    expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("");
+    expect(invoke.mock.calls.some(call=>["gui.provider.connect","gui.provider.refresh"].includes(call[1]?.method))).toBe(false);
+    await click("Update");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+  });
+  it("restores the preferred provider and refreshes stale proof without starting login",async()=>{
+    settings={...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"stale",expires_at:Date.now()/1000-1,reason:"Verification expired"}};
     const normalInvoke=invoke.getMockImplementation()!;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
-      if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:["gui.projects"]},providers:{providers:[]}};
-      if(args?.method==="gui.create")return{ok:true,value:{operation_id:"create-op",kind:"create",status:"SUCCEEDED",phase:"Done",project,run:null}};
+      if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:[]},providers:{providers:[{provider:"claude",command:[],available:true},{provider:"codex",command:[],available:true}]}};
+      if(args?.method==="gui.provider.refresh")return{ok:true,value:{operation_id:"refresh-op",kind:"provider",status:"RUNNING",phase:"Verifying provider",project:null,run:null}};
       return normalInvoke(command,args);
     });
-    await render();await click("Create Project");
-    expect(host.querySelector<HTMLButtonElement>("[role=dialog] button[type=submit]")?.disabled).toBe(false);
-    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
-    expect(invoke.mock.calls.find(call=>call[1]?.method==="gui.create")?.[1].params.provider).toBeUndefined();
-    expect(host.textContent).toContain("This is the Fixture project page");
+    await render();await click("Definitions");
+    expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("codex");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.provider.refresh",params:{provider:"codex"}});
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.provider.connect")).toBe(false);
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.projects")).toBe(false);
+  });
+  it("ignores a delayed connection after selecting another provider",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.provider.connect")return new Promise(resolve=>{finish=resolve;});
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"old-provider",kind:"provider",status:"CANCELLED",phase:"Cancelled",project:null,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Definitions");await click("Connect");
+    await act(async()=>{const select=host.querySelector<HTMLSelectElement>("#definition-provider")!;select.value="gemini";select.dispatchEvent(new Event("change",{bubbles:true}));});
+    await act(async()=>{finish({ok:true,value:{operation_id:"old-provider",kind:"provider",status:"RUNNING",phase:"Connecting Codex",project:null,run:null}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("gemini");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.operation.cancel",params:{operation_id:"old-provider"}});
+    await click("Back");expect(button("Create Project").disabled).toBe(true);
+  });
+  it("restores a first-ever pending login after restart without starting another connection",async()=>{
+    settings={...settings,operation_id:"restored-provider",preferred_provider:null,selected_provider:"codex",project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"unknown",expires_at:null,reason:"Complete provider sign-in"}};
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"restored-provider",kind:"provider",status:"RUNNING",phase:"Complete native sign-in",project:null,run:null}};
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"restored-provider",kind:"provider",status:"CANCELLED",phase:"Cancelled",project:null,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Definitions");
+    expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("codex");
+    expect(host.textContent).toContain("Complete native sign-in");
+    expect(invoke.mock.calls.some(call=>["gui.provider.connect","gui.provider.refresh"].includes(call[1]?.method))).toBe(false);
+    await click("Cancel connection");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.operation.cancel",params:{operation_id:"restored-provider"}});
+  });
+  it("keeps owned run cancellation available after disconnecting and returning to Main",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.runs")return{ok:true,value:{runs:[{run_id:"owned-run",skill:"codemaster",status:"RUNNING",integrated:false,error:null,engine:true}]}};
+      if(args?.method==="gui.provider.disconnect")return{ok:true,value:{...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"signed_out",expires_at:null,reason:"Reconnect provider"}}};
+      if(args?.method==="gui.run.action")return{ok:true,value:{operation_id:"cancel-op",kind:"action",status:"RUNNING",phase:"Cancelling",project,run:{run_id:"owned-run",project_id:project.project_id,engine:true}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");await click("Definitions");await click("Disconnect");await click("Back");
+    expect(host.textContent).toContain("Project access is locked");expect(button("Cancel run").disabled).toBe(false);
+    await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.textContent).toContain("Welcome to Corinthos");expect(button("Cancel run").disabled).toBe(false);
+    await click("Cancel run");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.run.action",params:{project,run_id:"owned-run",action:"cancel",summary:""}});
+    expect(button("Resume Project").disabled).toBe(true);
   });
   it("selects explicit groups before dispatching codemaster",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -78,7 +149,7 @@ describe("two-page GUI",()=>{
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
     await act(async()=>host.querySelectorAll<HTMLInputElement>("[role=dialog] input[type=checkbox]")[1].click());
     await click("Execute selected groups");
-    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"local",group_ids:["group-two"]}});
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"codex",group_ids:["group-two"]}});
   });
   it("loads further groups without losing earlier selections or project identity",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -94,19 +165,19 @@ describe("two-page GUI",()=>{
     const boxes=host.querySelectorAll<HTMLInputElement>("[role=dialog] input[type=checkbox]");
     expect(boxes).toHaveLength(2);expect(boxes[0].checked).toBe(true);
     await act(async()=>boxes[1].click());await click("Execute selected groups");
-    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"local",group_ids:["first","later"]}});
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"codex",group_ids:["first","later"]}});
   });
-  it("opens group selection without a provider and only disables execution",async()=>{
+  it("retains paid project access but disables execution when allowance is unavailable",async()=>{
+    settings={...settings,execution_allowed:false};
     const normalInvoke=invoke.getMockImplementation()!;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
-      if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:["gui.projects"]},providers:{providers:[]}};
       if(args?.method==="gui.summary")return{ok:true,value:{kind:"tasks",empty:false,items:["First group"],groups:[{id:"first",title:"First group",status:"pending"}],next_cursor:null}};
       return normalInvoke(command,args);
     });
     await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
     expect(host.querySelector("[role=dialog] input[type=checkbox]")).not.toBeNull();
     expect(button("Execute selected groups").disabled).toBe(true);
-    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Configure provider");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("allowance");
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
   });
   it("collects an import description and retains recoverable failures",async()=>{

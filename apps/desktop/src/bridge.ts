@@ -5,13 +5,25 @@ import { listen } from "@tauri-apps/api/event";
 export interface ProjectRef { root: string; project_id: string; workspace_format: number; name: string; description: string; import_source?: string | null; repository?: string | null; status?: string; import_error?: string; managed?: boolean }
 export interface ProjectSummary { kind: string; empty: boolean; items: string[]; groups?: {id: string; title: string; status: string}[]; next_cursor?: number | null; truncated?: boolean }
 export interface ProviderStatus { provider: string; available: boolean; command: string[] }
+export type ModelTier = "High" | "Medium" | "Low";
+export interface ProviderSettingsSnapshot {
+  operation_id?: string | null;
+  preferred_provider: string | null; selected_provider: string | null; generation: string | null;
+  providers: {provider: string; installed: boolean; entrypoint: string | null; error: string | null}[];
+  account: {project_access: boolean; state: "signed_out" | "paid" | "ineligible" | "unknown" | "stale";
+    reason: string; provider: string | null; generation: string | null; checked_at: number | null; expires_at: number | null; plan: string | null};
+  project_access: boolean; execution_allowed: boolean;
+  models: {id: string; label: string; reasoning_efforts: string[]; default_effort: string | null; is_default: boolean}[];
+  tiers: Record<ModelTier, {model: string | null; reasoning_effort: string | null; recommended_model: string | null}>;
+  usage: {label: string; used_percent: number | null; remaining_percent: number | null; window_minutes: number | null; resets_at: number | null; model_id: string | null}[];
+}
 export interface RunRef { run_id: string; project_id: string; engine?: boolean }
 export interface GuiOperation {
-  operation_id: string; kind: "create" | "import" | "conversation" | "execute" | "action";
+  operation_id: string; kind: "create" | "import" | "conversation" | "execute" | "action" | "provider";
   status: "STARTING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "INTERRUPTED";
   phase: string; project: ProjectRef | null; run: RunRef | null;
   message?: string; error?: string; cancel_requested?: boolean;
-  result?: { message?: string; applied_count?: number; integrated_paths?: string[]; discarded?: string; cancelled?: string };
+  result?: { message?: string; applied_count?: number; integrated_paths?: string[]; discarded?: string; cancelled?: string; login_url?: string; provider?: string };
 }
 export interface ChatMessage { role: "user" | "assistant"; text: string; status?: string; error?: string; operation_id?: string; run_id?: string; truncated?: boolean }
 export interface Conversation { conversation_id: string; kind: "main" | "project"; project: ProjectRef | null; messages: ChatMessage[]; omitted: number }
@@ -87,6 +99,12 @@ export const bridge = {
   snapshot: () => invoke<BackendSnapshot>("backend_snapshot"),
   restart: () => invoke<BackendSnapshot>("restart_backend"),
   selectProjectDirectory: () => invoke<string | null>("select_project_directory"),
+  selectProviderExecutable: () => invoke<string | null>("select_provider_executable"),
+  providerSettings: () => gui<ProviderSettingsSnapshot>("gui.providers.get", {}),
+  providerConnect: (provider: string, executable?: string) => gui<GuiOperation>("gui.provider.connect", {provider, ...(executable ? {executable} : {})}),
+  providerRefresh: (provider?: string) => gui<GuiOperation>("gui.provider.refresh", provider ? {provider} : {}),
+  providerDisconnect: () => gui<ProviderSettingsSnapshot>("gui.provider.disconnect", {}),
+  providerSetModel: (provider: string, tier: ModelTier, model: string, reasoning_effort: string | null, generation: string | null) => gui<ProviderSettingsSnapshot>("gui.provider.models.set", {provider,tier,model,reasoning_effort,generation}),
   projects: () => gui<{projects: (ProjectRef & { available: boolean })[]; base: string}>("gui.projects", {}),
   createProject: (name: string, description: string, provider?: string, repository?: string) => gui<GuiOperation>("gui.create", { name, description, ...(provider ? {provider} : {}), ...(repository ? {repository} : {}) }),
   openProject: (path: string) => gui<ProjectRef>("gui.open", { path }),

@@ -11,6 +11,8 @@ const WORKSPACE_METHODS: &[&str] = &[
     "gui.conversation.open", "gui.conversation.get", "gui.conversation.send", "gui.conversation.output",
     "gui.summary", "gui.execute", "gui.run.action", "gui.run.get", "gui.runs", "gui.provider.configure",
     "engine.status", "engine.report",
+    "gui.providers.get", "gui.provider.connect", "gui.provider.refresh",
+    "gui.provider.disconnect", "gui.provider.models.set",
 ];
 
 pub fn validate(method: &str, params: &Value) -> Result<(), &'static str> {
@@ -98,6 +100,15 @@ mod tests {
     }
 
     #[test]
+    fn provider_definitions_operations_are_available_without_a_project_root() {
+        for method in ["gui.providers.get", "gui.provider.connect", "gui.provider.refresh",
+            "gui.provider.disconnect", "gui.provider.models.set"] {
+            assert!(validate(method, &json!({})).is_ok(), "{method}");
+            assert!(validate(method, &json!([])).is_err(), "{method}");
+        }
+    }
+
+    #[test]
     fn update_admission_keeps_finish_behind_its_separate_native_handoff() {
         let operation = "a".repeat(32);
         assert!(validate("update.check", &json!({})).is_ok());
@@ -158,6 +169,7 @@ mod tests {
                 "allow-workspace-request",
                 "allow-restart-backend",
                 "allow-select-project-directory",
+                "allow-select-provider-executable",
                 "allow-finish-update",
                 "core:event:allow-listen",
                 "core:event:allow-unlisten",

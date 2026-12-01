@@ -83,6 +83,87 @@ p {
   grid-template-columns: 244px minmax(0,1fr);
   background: radial-gradient(ellipse at 75% 0%,#17375380,transparent 60%),#081525
 }
+.app-shell[data-page=definitions] {
+  grid-template-columns: minmax(0,1fr)
+}
+.definitions {
+  width: min(940px,100%);
+  margin: 0 auto;
+  padding: 22px 0 34px;
+  overflow: auto
+}
+.definitions-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px
+}
+.definitions-header h1 {
+  margin: 10px 0
+}
+.definition-section {
+  padding: 20px 4px;
+  border-bottom: 1px solid #b2945c55
+}
+.definition-section h2 {
+  margin: 0 0 18px;
+  font-size: 23px
+}
+.dark-mode-option,.dark-mode-option label,.provider-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap
+}
+.dark-mode-option h2 {
+  margin: 0;
+  flex: 1
+}
+.dark-mode-option input {
+  width: 38px;
+  height: 22px;
+  accent-color: var(--cyan)
+}
+.provider-heading select {
+  min-width: 180px
+}
+.provider-usage {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  min-width: 180px;
+  flex: 1
+}
+.provider-usage small,.model-tiers small {
+  color: var(--muted)
+}
+.provider-connection-status,.provider-operation {
+  font-size: 13px;
+  overflow-wrap: anywhere
+}
+.model-tiers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(180px,1fr));
+  gap: 18px;
+  margin-top: 24px
+}
+.model-tiers label {
+  display: grid;
+  gap: 8px
+}
+.model-tiers select {
+  width: 100%;
+  max-width: none
+}
+.definition-path {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 34px
+}
+.project-lock {
+  overflow: auto;
+  padding: 24px 0
+}
 .sidebar {
   display: flex;
   flex-direction: column;
