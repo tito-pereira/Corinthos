@@ -71,11 +71,15 @@ def _new_session(peer, cwd, initialized, *, login=False):
 
 def _models(session):
     state = session.get("models", {})
+    if not isinstance(state, dict):
+        raise ValueError("Gemini returned an invalid model catalog.")
     values = state.get("availableModels", [])
     if not isinstance(values, list):
         raise ValueError("Gemini returned an invalid model catalog.")
     result = []
     for item in values[:100]:
+        if not isinstance(item, dict):
+            raise ValueError("Gemini returned an invalid model catalog entry.")
         identity = item.get("modelId")
         if not isinstance(identity, str) or not identity or len(identity) > 256:
             raise ValueError("Gemini returned an invalid model identifier.")
@@ -176,7 +180,11 @@ def probe(
         session = _new_session(peer, cwd, initialized, login=login)
         if session is None:
             return observation
-        observation.update(authenticated=True, models=_models(session))
+        observation["authenticated"] = True
+        try:
+            observation["models"] = _models(session)
+        except ValueError:
+            pass
         identity = session["sessionId"]
         advertised = peer.wait(
             lambda event: (

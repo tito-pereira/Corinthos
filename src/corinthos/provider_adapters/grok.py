@@ -26,6 +26,8 @@ def _models(value):
         raise ValueError("Grok returned an invalid model catalog.")
     result = []
     for model in state["availableModels"][:100]:
+        if not isinstance(model, dict):
+            raise ValueError("Grok returned an invalid model catalog entry.")
         identity = model.get("modelId")
         if not isinstance(identity, str) or not identity or len(identity) > 256:
             raise ValueError("Grok returned an invalid model identifier.")
@@ -185,9 +187,14 @@ def probe(
             eligible=eligible,
             plan=plan,
             account_id=identity if isinstance(identity, str) and len(identity) <= 256 else None,
-            models=_models(peer.rpc("_x.ai/models/list", {})),
             ordinary_usage_allowed=False if meta.get("gate") is not None else None,
         )
+        if eligible is False:
+            return observation
+        try:
+            observation["models"] = _models(peer.rpc("_x.ai/models/list", {}))
+        except (RuntimeError, ValueError):
+            pass
         if eligible is True:
             try:
                 observation["usage"] = _usage(peer.rpc("_x.ai/billing", {}))

@@ -37,6 +37,7 @@ for line in sys.stdin:
   assert Path(params['cwd']).is_absolute() and params['mcpServers'] == []
   update({'sessionUpdate':'available_commands_update','availableCommands':[{'name':'about'}] if config.get('about',True) else []})
   result = {'sessionId':'s1','models':{'currentModelId':'available-flash','availableModels':[{'modelId':'available-pro','name':'Available Pro'},{'modelId':'available-flash','name':'Available Flash'}]},'modes':{'currentModeId':'default','availableModes':[{'id':'default'},{'id':'yolo'}]}}
+  if 'models' in config: result['models'] = config['models']
  elif method == 'session/set_model':
   selected = params['modelId']; result = {}
  elif method == 'session/set_mode':
@@ -83,6 +84,18 @@ def test_native_gemini_probe_uses_advertised_zero_token_account_command(tmp_path
         frame["params"]["prompt"] for frame in frames(log) if frame["method"] == "session/prompt"
     ]
     assert prompts == [[{"type": "text", "text": "/about"}]]
+
+
+@pytest.mark.parametrize("models", [None, {"availableModels": None}, {"availableModels": [None]}])
+def test_gemini_catalog_failure_preserves_zero_token_paid_account_proof(tmp_path, models):
+    command, log = native(tmp_path, models=models)
+    value = gemini.probe(command, tmp_path, timeout=5)
+    assert value["authenticated"] and value["eligible"]
+    assert value["plan"] == "Google AI Pro"
+    assert value["models"] == []
+    assert [
+        frame["params"]["prompt"] for frame in frames(log) if frame["method"] == "session/prompt"
+    ] == [[{"type": "text", "text": "/about"}]]
 
 
 @pytest.mark.parametrize(

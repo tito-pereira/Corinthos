@@ -54,32 +54,9 @@ def _initialize(executable, cwd, timeout, cancelled):
         return result
 
 
-def _observation(value):
-    account = value.get("account")
-    if account is None:
-        account = {}
-    models = value.get("models", [])
-    if not isinstance(account, dict) or not isinstance(models, list) or len(models) > 100:
-        raise ValueError("Claude Code returned invalid account or model metadata.")
-    plan = account.get("subscriptionType")
-    if plan is not None and (not isinstance(plan, str) or not plan or len(plan) > 128):
-        raise ValueError("Claude Code returned an invalid subscription type.")
-    token_source = account.get("tokenSource")
-    if token_source is not None and not isinstance(token_source, str):
-        raise ValueError("Claude Code returned an invalid authentication source.")
-    token_source = (token_source or "").casefold()
-    api_source = account.get("apiKeySource")
-    api_account = api_source not in (None, "", "none") or token_source in _API_SOURCES
-    authenticated = (token_source != "none" or api_account) and bool(
-        plan or token_source not in {"", "none", "unknown"} or account.get("email") or api_account
-    )
-    eligible = None
-    if not authenticated:
-        eligible = None
-    elif api_account or (plan and plan.casefold() == "free"):
-        eligible = False
-    elif plan and plan.casefold() in _PAID_PLANS:
-        eligible = True
+def _models(models):
+    if not isinstance(models, list) or len(models) > 100:
+        raise ValueError("Claude Code returned an invalid model catalog.")
     catalog = []
     for model in models:
         if not isinstance(model, dict):
@@ -101,6 +78,39 @@ def _observation(value):
                 "is_default": False,
             }
         )
+    return catalog
+
+
+def _observation(value):
+    account = value.get("account")
+    if account is None:
+        account = {}
+    if not isinstance(account, dict):
+        raise ValueError("Claude Code returned invalid account metadata.")
+    plan = account.get("subscriptionType")
+    if plan is not None and (not isinstance(plan, str) or not plan or len(plan) > 128):
+        raise ValueError("Claude Code returned an invalid subscription type.")
+    token_source = account.get("tokenSource")
+    if token_source is not None and not isinstance(token_source, str):
+        raise ValueError("Claude Code returned an invalid authentication source.")
+    token_source = (token_source or "").casefold()
+    api_source = account.get("apiKeySource")
+    api_account = api_source not in (None, "", "none") or token_source in _API_SOURCES
+    authenticated = (token_source != "none" or api_account) and bool(
+        plan or token_source not in {"", "none", "unknown"} or account.get("email") or api_account
+    )
+    eligible = None
+    if not authenticated:
+        eligible = None
+    elif api_account or (plan and plan.casefold() == "free"):
+        eligible = False
+    elif plan and plan.casefold() in _PAID_PLANS:
+        eligible = True
+    catalog = []
+    try:
+        catalog = _models(value.get("models", []))
+    except ValueError:
+        pass
     return {
         "authenticated": authenticated,
         "eligible": eligible,

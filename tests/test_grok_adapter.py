@@ -147,10 +147,22 @@ def test_grok_malformed_or_absent_percentage_remains_unavailable(tmp_path, perce
     assert result["usage"] == []
 
 
-def test_grok_catalog_extension_error_is_not_a_successful_empty_catalog(tmp_path):
+def test_grok_catalog_extension_error_preserves_verified_paid_account(tmp_path):
     command, _ = native(tmp_path, catalog_error=True)
-    with pytest.raises(RuntimeError, match="catalog"):
-        grok.probe(command, tmp_path, timeout=5)
+    result = grok.probe(command, tmp_path, timeout=5)
+    assert result["authenticated"] and result["eligible"]
+    assert result["models"] == []
+
+
+@pytest.mark.parametrize("config", [{"tier": "Free"}, {"method": "xai.api_key"}])
+def test_grok_ineligible_account_does_not_request_catalog_or_billing(tmp_path, config):
+    command, log = native(tmp_path, catalog_error=True, **config)
+    result = grok.probe(command, tmp_path, timeout=5)
+    assert result["authenticated"] and result["eligible"] is False
+    assert result["models"] == [] and result["usage"] == []
+    assert all(
+        frame["method"] not in {"_x.ai/models/list", "_x.ai/billing"} for frame in frames(log)
+    )
 
 
 def test_grok_long_prompt_uses_owned_file_and_selected_native_model(tmp_path):

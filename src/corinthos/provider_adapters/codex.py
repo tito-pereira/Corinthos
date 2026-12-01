@@ -218,7 +218,10 @@ def probe(
         result["eligible"] = True if plan in _PAID_PLANS else False if plan == "free" else None
         if result["eligible"] is False:
             return result
-        result["models"] = _models(peer)
+        try:
+            result["models"] = _models(peer)
+        except (RuntimeError, ValueError):
+            pass
         try:
             quota = peer.rpc("account/rateLimits/read", {})
             if isinstance(quota, dict) and type(quota.get("ordinaryUsageAllowed")) is bool:

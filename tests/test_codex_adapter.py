@@ -41,6 +41,10 @@ if 'app-server' in sys.argv:
             value={'type':'chatgpt','loginId':'owned-login','authUrl':'https://auth.openai.com/authorize?state=fixture'}
         elif method=='model/list':
             assert r['params']['includeHidden'] is False
+            catalog_mode=os.environ.get('CORINTHOS_FIXTURE_CATALOG_FAILURE')
+            if catalog_mode:
+                emit({'id':r['id'],'error':{'code':-32601,'message':'catalog unavailable'}} if catalog_mode=='unavailable' else {'id':r['id'],'result':{'data':None}})
+                continue
             if not r['params'].get('cursor'):
                 value={'data':[{'id':'picker-large','model':'coding-large','displayName':'Coding large','supportedReasoningEfforts':[{'reasoningEffort':'low'},{'reasoningEffort':'high'}],'defaultReasoningEffort':'high','isDefault':True,'hidden':False}],'nextCursor':'second-page'}
             else:
@@ -129,6 +133,16 @@ def test_codex_missing_quota_stays_unavailable(native, tmp_path, monkeypatch):
     assert result["eligible"] is True
     assert result["usage"] == []
     assert result["ordinary_usage_allowed"] is None
+
+
+@pytest.mark.parametrize("mode", ["unavailable", "malformed"])
+def test_codex_catalog_failure_preserves_verified_paid_account(native, tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("CORINTHOS_FIXTURE_CATALOG_FAILURE", mode)
+    result = codex.probe(native, tmp_path)
+    assert result["authenticated"] and result["eligible"]
+    assert result["plan"] == "plus"
+    assert result["models"] == []
+    assert result["usage"]
 
 
 def test_codex_invalid_percentage_cannot_clear_explicit_usage_denial(native, tmp_path, monkeypatch):

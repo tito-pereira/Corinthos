@@ -27,7 +27,7 @@ def native_claude(tmp_path):
         " audit.write_text(json.dumps({'args':args,'request':request,'cwd':os.getcwd()}))\n"
         " assert request['type']=='control_request'\n"
         " assert request['request']['subtype']=='initialize'\n"
-        " response={'models':[{'value':'sonnet','displayName':'Sonnet','description':'Native model','supportedEffortLevels':['low','high']}],'account':value['account']}\n"
+        " response={'models':value.get('models',[{'value':'sonnet','displayName':'Sonnet','description':'Native model','supportedEffortLevels':['low','high']}]),'account':value['account']}\n"
         " print(json.dumps({'type':'control_response','response':{'subtype':'success','request_id':request['request_id'],'response':response}}),flush=True)\n"
         "else:\n"
         " prompt=sys.stdin.read()\n"
@@ -111,6 +111,18 @@ def test_malformed_native_auth_source_is_rejected(native_claude, tmp_path):
     state.write_text(json.dumps(value))
     with pytest.raises(ValueError, match="authentication source"):
         claude.probe(command, tmp_path)
+
+
+@pytest.mark.parametrize("models", [None, [{}], [None]])
+def test_claude_catalog_failure_preserves_verified_paid_account(native_claude, tmp_path, models):
+    command, state, _ = native_claude
+    value = json.loads(state.read_text())
+    value.update(account={"subscriptionType": "pro", "tokenSource": "oauth"}, models=models)
+    state.write_text(json.dumps(value))
+    result = claude.probe(command, tmp_path)
+    assert result["authenticated"] and result["eligible"]
+    assert result["plan"] == "pro"
+    assert result["models"] == []
 
 
 def test_unconfirmed_connection_cleanup_does_not_start_another_login(monkeypatch, tmp_path):
