@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -38,9 +39,19 @@ def test_create_is_python_only_and_managed(catalog, tmp_path):
     assert gui.open_selected(str(root / "context"))["project_id"] == project["project_id"]
 
 
-def test_failed_import_retains_project_and_retry_uses_same_identity(catalog, tmp_path, monkeypatch):
-    repo = tmp_path / "source"
-    repo.mkdir()
+@pytest.fixture
+def unmanaged_source():
+    # A checkout-contained pytest directory can inherit the developer's real workspace.
+    with tempfile.TemporaryDirectory(prefix="corinthos-unmanaged-source-") as temporary:
+        repo = Path(temporary) / "source"
+        repo.mkdir()
+        yield repo
+
+
+def test_failed_import_retains_project_and_retry_uses_same_identity(
+    catalog, unmanaged_source, monkeypatch
+):
+    repo = unmanaged_source
 
     def fail(*args, **kwargs):
         raise RuntimeError("Graph analysis unavailable")
