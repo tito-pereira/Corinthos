@@ -9,13 +9,26 @@ import tempfile
 import threading
 import time
 from concurrent.futures import CancelledError
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from corinthos.process_control import start_process
 
 MAX_OUTPUT = 2_000_000
+_OWNER = ContextVar("corinthos_native_owner", default=None)
+
+
+@contextmanager
+def native_owner(owner_fd):
+    token = _OWNER.set(owner_fd)
+    try:
+        yield
+    finally:
+        _OWNER.reset(token)
 
 
 def run_native(command, prompt, cwd, *, timeout=3600, cancelled=lambda: False, owner_fd=None):
+    owner_fd = _OWNER.get() if owner_fd is None else owner_fd
     payload = prompt.encode("utf-8")
     if len(payload) > MAX_OUTPUT:
         raise ValueError("Native task exceeds the supported context limit.")
@@ -68,7 +81,8 @@ class JsonPeer:
         self, command, cwd, *, timeout=60, cancelled=lambda: False, owner_fd=None, jsonrpc=True
     ):
         self.command, self.cwd = command, cwd
-        self.timeout, self.cancelled, self.owner_fd = timeout, cancelled, owner_fd
+        self.timeout, self.cancelled = timeout, cancelled
+        self.owner_fd = _OWNER.get() if owner_fd is None else owner_fd
         self.jsonrpc = jsonrpc
         self.events = []
         self._counter = 0
