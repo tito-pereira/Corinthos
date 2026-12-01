@@ -11,6 +11,8 @@ This record covers the [approved Definitions plan](../plans/2026-12-01-1008-feat
 - All four vendor adapter test files: **67 passed**. Controlled protocol processes cover native account/catalog/result normalization; account proof survives catalog-only failures, free/API accounts remain distinct, and unsupported quota stays unavailable.
 - Curated export: **7 passed**, including imports of real exported settings, dispatch and all four adapters with GUI/application modules unavailable.
 
+After simplification and stronger regression proof, the full Windows Python suite passed **398 tests with the same 3 skips** in 263.31 seconds. Ruff lint/format passed for **151 files**, and the full frontend suite passed **45 tests** with a successful TypeScript/production build. New cases verify coherent account/model snapshots during reconnect/provider switches, already-running cancellation and descendant cleanup, active Gemini session cancellation, executable replacement identities, and selected-group allowance denial.
+
 Backend tests additionally cover shared public paid admission, custom-command bypass rejection, queued provider/model capture, expiry refresh, account-switch invalidation, cancellation during refresh-lock contention, retained task/planning fields and requested-versus-reported model identity.
 
 ## Codex live acceptance
