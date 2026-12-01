@@ -44,6 +44,21 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   await click(action);
 }
 describe("project GUI and Definitions",()=>{
+  it("hides project transcript after access is lost while keeping owned cancellation",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.conversation.open" && args.params.project)return{ok:true,value:{conversation_id:"private-project",kind:"project",project,messages:[{role:"assistant",text:"Private project context"}],omitted:0}};
+      if(args?.method==="gui.runs")return{ok:true,value:{runs:[{run_id:"owned-run",skill:"codemaster",status:"RUNNING",integrated:false,error:null,engine:true}]}};
+      if(args?.method==="gui.provider.disconnect")return{ok:true,value:{...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"signed_out",expires_at:null,reason:"Reconnect provider"}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Open project Project11");await click("Show conversation");
+    expect(host.querySelector("[role=log]")?.textContent).toContain("Private project context");
+    await click("Definitions");await click("Disconnect");await click("Back");
+    expect(host.textContent).not.toContain("Private project context");
+    expect(host.querySelector("[role=log]")).toBeNull();
+    expect(button("Cancel run").disabled).toBe(false);
+  });
   it("selects a project tile in place and switches its conversation scope",async()=>{
     await render();
     await click("Open project Project11");
