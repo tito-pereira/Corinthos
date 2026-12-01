@@ -1,6 +1,7 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { AtlasSnapshot } from "./atlasModel";
 
 export interface ProjectRef { root: string; project_id: string; workspace_format: number; name: string; description: string; import_source?: string | null; repository?: string | null; status?: string; import_error?: string; managed?: boolean }
 export interface ProjectSummary { kind: string; empty: boolean; items: string[]; groups?: {id: string; title: string; status: string}[]; next_cursor?: number | null; truncated?: boolean }
@@ -95,6 +96,19 @@ async function gui<T>(method: string, params: object): Promise<T> {
   if (!reply.ok) throw new Error(reply.error || "The requested operation could not be completed.");
   return reply.value;
 }
+async function atlas(): Promise<AtlasSnapshot> {
+  type Page = AtlasSnapshot & { next_cursor?: number | null };
+  let page = await gui<Page>("gui.atlas", {});
+  const projects = new Map(page.projects.map(project => [project.project_id, project]));
+  const cursors = new Set<number>();
+  while (page.next_cursor !== null && page.next_cursor !== undefined) {
+    if (cursors.has(page.next_cursor)) throw new Error("Project list changed while loading. Try again.");
+    cursors.add(page.next_cursor);
+    page = await gui<Page>("gui.atlas", {cursor:page.next_cursor});
+    for (const project of page.projects) projects.set(project.project_id, project);
+  }
+  return {projects:[...projects.values()],base:page.base,capacity:page.capacity};
+}
 export const bridge = {
   snapshot: () => invoke<BackendSnapshot>("backend_snapshot"),
   restart: () => invoke<BackendSnapshot>("restart_backend"),
@@ -106,9 +120,10 @@ export const bridge = {
   providerDisconnect: () => gui<ProviderSettingsSnapshot>("gui.provider.disconnect", {}),
   providerSetModel: (provider: string, tier: ModelTier, model: string, reasoning_effort: string | null, generation: string | null) => gui<ProviderSettingsSnapshot>("gui.provider.models.set", {provider,tier,model,reasoning_effort,generation}),
   projects: () => gui<{projects: (ProjectRef & { available: boolean })[]; base: string}>("gui.projects", {}),
-  createProject: (name: string, description: string, provider?: string, repository?: string) => gui<GuiOperation>("gui.create", { name, description, ...(provider ? {provider} : {}), ...(repository ? {repository} : {}) }),
+  atlas,
+  createProject: (name: string, description: string, provider?: string, repository?: string, atlas_slot?: number) => gui<GuiOperation>("gui.create", { name, description, ...(provider ? {provider} : {}), ...(repository ? {repository} : {}), ...(atlas_slot === undefined ? {} : {atlas_slot}) }),
   openProject: (path: string) => gui<ProjectRef>("gui.open", { path }),
-  importProject: (path: string, description = "", provider?: string) => gui<{project?: ProjectRef; operation?: GuiOperation}>("gui.import", { path, description, ...(provider ? {provider} : {}) }),
+  importProject: (path: string, description = "", provider?: string, atlas_slot?: number) => gui<{project?: ProjectRef; operation?: GuiOperation}>("gui.import", { path, description, ...(provider ? {provider} : {}), ...(atlas_slot === undefined ? {} : {atlas_slot}) }),
   retryImport: (project: ProjectRef, provider?: string) => gui<{project?: ProjectRef; operation?: GuiOperation}>("gui.import", {path: project.root, action: "retry", project, ...(provider ? {provider} : {})}),
   discardImport: (project: ProjectRef) => gui<{project?: ProjectRef; operation?: GuiOperation; discarded?: string; message?: string}>("gui.import", {path: project.root, action: "discard", project}),
   operation: (operation_id: string) => gui<GuiOperation>("gui.operation.get", { operation_id }),

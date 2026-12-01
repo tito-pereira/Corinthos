@@ -20,10 +20,10 @@ beforeEach(() => {
   settings=providerSnapshot();
   vi.resetAllMocks();listen.mockResolvedValue(()=>undefined);
   invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
-    if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:["gui.projects","update.status"]},providers:{providers:[{provider:"local",command:[],available:true}]}};
+    if(command==="backend_snapshot")return{connection:"ready",desktop:{version:"0.1.0",identifier:"fixture"},handshake:{protocol_version:2,version:"0.1.0",methods:["gui.atlas","update.status"]},providers:{providers:[{provider:"local",command:[],available:true}]}};
     if(command==="select_project_directory")return"C:/Fixture/repo";
     const value=args?.method==="gui.providers.get"?settings
-      :args?.method==="gui.projects"?{base:"C:/Projects",projects:Array.from({length:12},(_,index)=>({...project,root:"C:/Project"+index,project_id:"id"+index,name:"Project"+index,available:true}))}
+      :args?.method==="gui.atlas"?{base:"C:/Projects",capacity:48,projects:Array.from({length:12},(_,index)=>({...project,root:"C:/Project"+index,project_id:"id"+index,name:"Project"+index,available:true,atlas_slot:index}))}
       :args?.method==="gui.open"?project
       :args?.method==="gui.conversation.open"?{conversation_id:args.params.project?"project-conversation":"main-conversation",kind:args.params.project?"project":"main",project:args.params.project,messages:[],omitted:0}
       :args?.method==="gui.runs"?{runs:[]}
@@ -36,11 +36,65 @@ beforeEach(() => {
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();environment.IS_REACT_ACT_ENVIRONMENT=false;});
 async function render(){await act(async()=>{root.render(<App/>);await new Promise(resolve=>setTimeout(resolve,0));});}
-function button(text:string){const found=Array.from(host.querySelectorAll("button")).find(node=>node.textContent?.trim()===text);if(!found)throw new Error("Missing "+text);return found;}
+function button(text:string){const found=Array.from(host.querySelectorAll("button")).find(node=>node.textContent?.trim()===text || node.getAttribute("aria-label")===text);if(!found)throw new Error("Missing "+text);return found;}
 async function click(text:string){await act(async()=>{button(text).click();await new Promise(resolve=>setTimeout(resolve,0));});}
+async function startProject(action: "Create Project" | "Import Project", slot = 13) {
+  await click(`Open slot ${slot}`);
+  expect(host.querySelector("[role=dialog]")?.textContent).toContain("Add a project");
+  await click(action);
+}
 describe("project GUI and Definitions",()=>{
+  it("selects a project tile in place and switches its conversation scope",async()=>{
+    await render();
+    await click("Open project Project11");
+    expect(host.querySelector("[data-page=project]")).not.toBeNull();
+    expect(host.querySelector("[aria-label='Atlas project world']")).not.toBeNull();
+    expect(host.querySelector(".project-actions")?.textContent).toContain("Idea List");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Project11"}});
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project}});
+    await click("Main");
+    expect(host.querySelector("[data-page=main]")).not.toBeNull();
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
+  });
+  it("retains the clicked cell through the creation chooser and form",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.create"?{ok:true,value:{operation_id:"created",kind:"create",status:"SUCCEEDED",phase:"Done",project,run:null}}:normalInvoke(command,args));
+    await render();await startProject("Create Project",20);
+    await act(async()=>{const input=host.querySelector<HTMLInputElement>("#project-name")!;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"My new project");input.dispatchEvent(new Event("input",{bubbles:true}));});
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.create",params:{name:"My new project",description:"",atlas_slot:19}});
+  });
+  it("retains the clicked cell through folder selection and import",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.import"?{ok:true,value:{project}}:normalInvoke(command,args));
+    await render();await startProject("Import Project",20);
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.import",params:{path:"C:/Fixture/repo",description:"",provider:"codex",atlas_slot:19}});
+  });
+  it("retains unavailable and overflow project entries in the Atlas list",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.atlas"?{ok:true,value:{base:"C:/Projects",capacity:48,projects:[{...project,name:"Unavailable source",available:false,atlas_slot:0},{...project,root:"C:/Overflow",project_id:"overflow",name:"Retained overflow",available:true,atlas_slot:null}]}}:normalInvoke(command,args));
+    await render();await click("Resume Project");
+    const entries=host.querySelectorAll<HTMLButtonElement>(".recents button");
+    expect(entries).toHaveLength(3);
+    expect(entries[0].disabled).toBe(true);
+    expect(entries[1].textContent).toContain("Retained overflow");
+    expect(entries[1].disabled).toBe(false);
+    expect(host.textContent).toContain("Outside Atlas capacity");
+  });
+  it("does not replace a later dialog when an import folder selection returns",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>command==="select_project_directory"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
+    await render();await click("Open slot 13");await click("Import Project");
+    await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());
+    await click("Update");
+    await act(async()=>{finish("C:/Chosen later");await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import")).toBe(false);
+  });
   it("opens Main without project work and anchors Update",async()=>{
-    await render();expect(host.textContent).toContain("Welcome to Corinthos");expect(host.querySelector(".sidebar footer")?.textContent).toContain("Update");
+    await render();expect(host.textContent).toContain("Welcome to Corinthos");expect(host.querySelector(".atlas-footer")?.textContent).toContain("Update");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
     expect(invoke.mock.calls.some(call=>["skill.run","gui.execute","gui.create"].includes(call[1]?.method))).toBe(false);
   });
@@ -76,7 +130,7 @@ describe("project GUI and Definitions",()=>{
   it("keeps Definitions open when startup project discovery finishes",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finish!:(value:unknown)=>void;
-    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.projects"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.atlas"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
     await render();await click("Definitions");
     await act(async()=>{finish({ok:true,value:{base:"C:/Projects",projects:[]}});await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelector("[data-page=definitions]")).not.toBeNull();
@@ -84,11 +138,11 @@ describe("project GUI and Definitions",()=>{
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
   });
   it("has exactly two creation fields and a passive cancel",async()=>{
-    await render();await click("Create Project");expect(host.querySelector("[role=dialog]")?.querySelectorAll("input,textarea")).toHaveLength(2);await click("Cancel");
+    await render();await startProject("Create Project");expect(host.querySelector("[role=dialog]")?.querySelectorAll("input,textarea")).toHaveLength(2);await click("Cancel");
     expect(host.querySelector("[role=dialog]")).toBeNull();expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.create")).toBe(false);
   });
-  it("caps recents at ten plus Choose Other and opens the containing project",async()=>{
-    await render();await click("Resume Project");expect(host.querySelectorAll(".recents button")).toHaveLength(11);await click("... Choose Other");
+  it("retains every Atlas project beyond ten and opens the containing project",async()=>{
+    await render();await click("Resume Project");expect(host.querySelectorAll(".recents button")).toHaveLength(13);await click("... Choose Other");
     expect(invoke).toHaveBeenCalledWith("select_project_directory");expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Fixture/repo"}});
     expect(host.textContent).toContain("This is the Fixture project page");
   });
@@ -103,10 +157,10 @@ describe("project GUI and Definitions",()=>{
   it("locks project actions without verified paid access and keeps Definitions and Update available",async()=>{
     settings={...settings,preferred_provider:null,selected_provider:null,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"unknown",reason:"Verify your subscription."}};
     await render();
-    expect(button("Create Project").disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>("[aria-label^=\"Open slot \"]")?.disabled).toBe(true);
     expect(button("Resume Project").disabled).toBe(true);
-    expect(button("Import Project").disabled).toBe(true);
-    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.projects")).toBe(false);
+    expect(host.querySelector(".slot-options")).toBeNull();
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.atlas")).toBe(false);
     await click("Definitions");
     expect(host.querySelector(".sidebar")).toBeNull();
     expect(host.textContent).toContain("Language");
@@ -128,7 +182,7 @@ describe("project GUI and Definitions",()=>{
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("codex");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.provider.refresh",params:{provider:"codex"}});
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.provider.connect")).toBe(false);
-    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.projects")).toBe(false);
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.atlas")).toBe(false);
   });
   it("ignores a delayed connection after selecting another provider",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -143,7 +197,7 @@ describe("project GUI and Definitions",()=>{
     await act(async()=>{finish({ok:true,value:{operation_id:"old-provider",kind:"provider",status:"RUNNING",phase:"Connecting Codex",project:null,run:null}});await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("gemini");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.operation.cancel",params:{operation_id:"old-provider"}});
-    await click("Back");expect(button("Create Project").disabled).toBe(true);
+    await click("Back");expect(host.querySelector<HTMLButtonElement>("[aria-label^=\"Open slot \"]")?.disabled).toBe(true);
   });
   it("restores a first-ever pending login after restart without starting another connection",async()=>{
     settings={...settings,operation_id:"restored-provider",preferred_provider:null,selected_provider:"codex",project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"unknown",expires_at:null,reason:"Complete provider sign-in"}};
@@ -317,13 +371,13 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:"import-op",kind:"import",status:"FAILED",phase:"Analysis",project:failed,run:null,error:"Analysis unavailable"}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Import Project");
+    await render();await startProject("Import Project");
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import")).toBe(false);
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Project description");
     await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.textContent).toContain("Import incomplete");
     await click("Retry import");
-    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.projects",params:{}});
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.atlas",params:{}});
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import"&&call[1].params.action==="retry"&&call[1].params.project.project_id===failed.project_id)).toBe(true);
   });
   it("keeps Update open when an earlier import retry finishes",async()=>{
@@ -333,7 +387,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"retry-op",kind:"import",status:"SUCCEEDED",phase:"Done",project,run:null}};
       return normalInvoke(command,args);
     });
-    await render();await click("Import Project");
+    await render();await startProject("Import Project");
     await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
     await click("Retry import");await click("Update");
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
@@ -348,7 +402,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"late-op",kind,status:"CANCELLED",phase:"Stopped",project:null,run:null}};
       return normalInvoke(command,args);
     });
-    await render();await click(kind==="create"?"Create Project":"Import Project");
+    await render();await startProject(kind==="create"?"Create Project":"Import Project");
     await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
     await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());await click("Update");
     await act(async()=>{const operation={operation_id:"late-op",kind,status:"RUNNING",phase:"Starting",project:null,run:null};finishStart({ok:true,value:kind==="create"?operation:{operation}});await new Promise(resolve=>setTimeout(resolve,0));});
@@ -376,7 +430,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"retry-op",kind:"import",status:"CANCELLED",phase:"Stopped",project:null,run:null}};
       return normalInvoke(command,args);
     });
-    await render();await click("Import Project");
+    await render();await startProject("Import Project");
     await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
     await click("Retry import");await click("Update");
     await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
@@ -390,7 +444,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"discard-import-op",kind:"import",status:"SUCCEEDED",phase:"Done",project:null,run:null,result:{discarded:project.project_id,message:"Owned import discarded"}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Import Project");
+    await render();await startProject("Import Project");
     await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
     await click("Discard incomplete import");
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});

@@ -21,13 +21,16 @@ export interface ConversationViewProps {
   onCancel?: () => void;
   toolbar?: ReactNode;
   actions?: ReactNode;
+  compact?: boolean;
 }
 
 export function ConversationView({
-  title, messages, busy, error, onSend, onCancel, toolbar, actions,
+  title, messages, busy, error, onSend, onCancel, toolbar, actions, compact = false,
 }: ConversationViewProps) {
   const [draft, setDraft] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const helpId = useId();
+  const transcriptId = useId();
   const end = useRef<HTMLDivElement>(null);
   const empty = messages.length === 0;
 
@@ -40,11 +43,13 @@ export function ConversationView({
     if (!message || busy) return;
     onSend(message);
     setDraft("");
+    if (compact) setExpanded(true);
   }
 
-  return <section className={`${styles.conversation} ${empty ? styles.empty : ""}`} aria-label="Conversation">
-    <div className={empty ? styles.welcome : styles.body}>
-      <h1 className={empty ? styles.title : styles.visuallyHidden}>{title}</h1>
+  return <section className={`${styles.conversation} ${empty ? styles.empty : ""} ${compact ? styles.compact : ""}`} aria-label="Conversation">
+    {compact && <header className={styles.compactHeader}><h1>{title}</h1><button type="button" aria-expanded={expanded} aria-controls={transcriptId} onClick={()=>setExpanded(value=>!value)}>{expanded ? "Hide conversation" : "Show conversation"}</button></header>}
+    <div id={transcriptId} className={empty ? styles.welcome : styles.body} hidden={compact && !expanded}>
+      {!compact && <h1 className={empty ? styles.title : styles.visuallyHidden}>{title}</h1>}
       {!empty && <div className={styles.messages} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={busy}>
         {messages.map((message, index) => <article
           key={index}

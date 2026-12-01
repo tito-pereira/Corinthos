@@ -7,6 +7,23 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 const project: ProjectRef = {root: "C:/original", project_id: "origin", workspace_format: 1, name: "Original", description: ""};
 beforeEach(() => invoke.mockReset());
 describe("current GUI contracts", () => {
+  it("loads all Atlas projects and binds creation/import to the selected cell", async () => {
+    invoke.mockResolvedValue({ok:true,value:{projects:[],base:"C:/Projects",capacity:48}});
+    await bridge.atlas();
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.atlas",params:{}});
+    await bridge.createProject("name","description",undefined,"C:/source",7);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.create",params:{name:"name",description:"description",repository:"C:/source",atlas_slot:7}});
+    await bridge.importProject("C:/source","Owner purpose","codex",8);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.import",params:{path:"C:/source",description:"Owner purpose",provider:"codex",atlas_slot:8}});
+  });
+  it("collects bounded Atlas pages without losing overflow projects", async () => {
+    const first = {...project,available:true,atlas_slot:0};
+    const overflow = {...project,project_id:"retained-overflow",available:false,atlas_slot:null};
+    invoke.mockResolvedValueOnce({ok:true,value:{projects:[first],base:"C:/Projects",capacity:48,next_cursor:1,total:2}})
+      .mockResolvedValueOnce({ok:true,value:{projects:[first,overflow],base:"C:/Projects",capacity:48,next_cursor:null,total:2}});
+    expect(await bridge.atlas()).toEqual({projects:[first,overflow],base:"C:/Projects",capacity:48});
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.atlas",params:{cursor:1}});
+  });
   it("uses native provider selection and account-aware model settings", async () => {
     invoke.mockResolvedValue(null);
     expect(await bridge.selectProviderExecutable()).toBeNull();
