@@ -548,7 +548,16 @@ def start(
             else {"start_new_session": True}
         )
         subprocess.Popen(
-            [sys.executable, "-m", "corinthos.worker", "--root", str(root), "--run-id", run_id],
+            [
+                sys.executable,
+                "-B",
+                "-m",
+                "corinthos.worker",
+                "--root",
+                str(root),
+                "--run-id",
+                run_id,
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

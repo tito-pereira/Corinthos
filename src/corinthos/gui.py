@@ -302,7 +302,7 @@ def _launch_operation(identity):
         else {"start_new_session": True}
     )
     subprocess.Popen(
-        [sys.executable, "-m", "corinthos.gui_worker", identity],
+        [sys.executable, "-B", "-m", "corinthos.gui_worker", identity],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

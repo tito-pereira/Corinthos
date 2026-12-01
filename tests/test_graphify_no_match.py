@@ -17,7 +17,8 @@ def test_real_query_no_matches_retains_executed_receipt(tmp_path):
     assert result["receipt"]["kind"] == "command-executed"
     assert result["receipt"]["status"] == "no-matches"
     assert result["receipt"]["exit_code"] == 4
-    assert result["receipt"]["argv"][4] == "query"
+    arguments = result["receipt"]["argv"]
+    assert arguments[arguments.index("graphify") + 1] == "query"
     assert result["receipt"]["command_id"]
     assert result["receipt"]["generation"] == result["snapshot"]["generation"]
     assert service.ensure()["generation"] == result["snapshot"]["generation"]

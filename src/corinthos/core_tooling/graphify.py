@@ -182,7 +182,7 @@ class GraphService:
                 raise ToolingError("The pinned Graphify runtime is unavailable.")
         except PackageNotFoundError as error:
             raise ToolingError("The pinned Graphify runtime is unavailable.") from error
-        command = [sys.executable, "-I", "-m", "graphify", *map(str, arguments)]
+        command = [sys.executable, "-I", "-B", "-m", "graphify", *map(str, arguments)]
         environment = {
             name: value for name, value in os.environ.items() if name.upper() in _ENVIRONMENT
         }
