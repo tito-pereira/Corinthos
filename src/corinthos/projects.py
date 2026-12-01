@@ -16,6 +16,7 @@ from corinthos.filesystem import atomic_json, file_lock, plain_path, read_json
 from corinthos.user_state import read_state, state_root
 
 CONTEXT_FILES = ("PROJECT.md", "DECISIONS.md", "ARCHITECTURE.md", "CURRENT_STATE.md", "ANALYSIS.md")
+ATLAS_CAPACITY = 48
 _PROJECT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS project_files(path TEXT PRIMARY KEY, sha256 TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS project_import_jobs(
@@ -165,6 +166,11 @@ class ProjectCatalog:
                 "project_id TEXT PRIMARY KEY,root TEXT NOT NULL UNIQUE,"
                 "name TEXT NOT NULL,created_at TEXT NOT NULL);"
                 "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS atlas_slots("
+                "project_id TEXT PRIMARY KEY,slot INTEGER NOT NULL UNIQUE CHECK(slot>=0 AND slot<48));"
+                "CREATE TABLE IF NOT EXISTS atlas_registered_projects("
+                "project_id TEXT PRIMARY KEY,root TEXT NOT NULL,name TEXT NOT NULL,"
+                "workspace_format INTEGER NOT NULL);"
             )
 
     @contextmanager
@@ -227,6 +233,106 @@ class ProjectCatalog:
                 )
         return values
 
+    def _atlas_projects(self):
+        projects = self.list()
+        known = {project["project_id"] for project in projects}
+        recent = read_state("recent-projects.json", {"version": 1, "projects": []})
+        with self._connect() as db:
+            for identity in known:
+                db.execute("DELETE FROM atlas_registered_projects WHERE project_id=?", (identity,))
+            for project in recent.get("projects", []):
+                if (
+                    not isinstance(project, dict)
+                    or not isinstance(project.get("project_id"), str)
+                    or not isinstance(project.get("root"), str)
+                    or project["project_id"] in known
+                ):
+                    continue
+                # Discarded managed imports remain outside the registered catalog.
+                if Path(project["root"]).parent == self.directory:
+                    continue
+                db.execute(
+                    "INSERT INTO atlas_registered_projects VALUES(?,?,?,?) "
+                    "ON CONFLICT(project_id) DO UPDATE SET root=excluded.root,name=excluded.name,"
+                    "workspace_format=excluded.workspace_format",
+                    (
+                        project["project_id"],
+                        project["root"],
+                        project.get("name") or Path(project["root"]).name,
+                        project.get("workspace_format", 1),
+                    ),
+                )
+                known.add(project["project_id"])
+            projects.extend(
+                {**dict(row), "description": ""}
+                for row in db.execute("SELECT * FROM atlas_registered_projects ORDER BY rowid")
+            )
+        return projects
+
+    def _sync_atlas(self, db, projects):
+        known = {project["project_id"] for project in projects}
+        positions = {}
+        for row in db.execute("SELECT project_id,slot FROM atlas_slots"):
+            if row["project_id"] in known:
+                positions[row["project_id"]] = row["slot"]
+            else:
+                db.execute("DELETE FROM atlas_slots WHERE project_id=?", (row["project_id"],))
+        free = iter(slot for slot in range(ATLAS_CAPACITY) if slot not in positions.values())
+        for project in projects:
+            identity = project["project_id"]
+            if identity not in positions:
+                slot = next(free, None)
+                if slot is not None:
+                    db.execute("INSERT INTO atlas_slots VALUES(?,?)", (identity, slot))
+                    positions[identity] = slot
+        return positions
+
+    def atlas(self):
+        with file_lock(self.home / "state/catalog.lock"):
+            projects = self._atlas_projects()
+            with self._connect() as db:
+                positions = self._sync_atlas(db, projects)
+        return {
+            "projects": [
+                {
+                    **project,
+                    "atlas_slot": positions.get(project["project_id"]),
+                    "available": project.get("status") != "unavailable"
+                    and Path(project["root"]).is_dir(),
+                }
+                for project in sorted(
+                    projects,
+                    key=lambda project: (
+                        positions.get(project["project_id"], ATLAS_CAPACITY),
+                        project["project_id"],
+                    ),
+                )
+            ],
+            "base": str(self.directory),
+            "capacity": ATLAS_CAPACITY,
+        }
+
+    @staticmethod
+    def _atlas_slot(slot):
+        if slot is not None and (type(slot) is not int or not 0 <= slot < ATLAS_CAPACITY):
+            raise ValueError("Select an Atlas slot from 0 to 47.")
+        return slot
+
+    def _new_atlas_slot(self, positions, projects, requested):
+        if len(projects) >= ATLAS_CAPACITY:
+            raise ValueError("Atlas has reached its limit of 48 projects.")
+        occupied = set(positions.values())
+        limit = next(
+            limit for limit in (8, 24, 48) if any(slot not in occupied for slot in range(limit))
+        )
+        if requested is None:
+            return next(slot for slot in range(limit) if slot not in occupied)
+        if requested in occupied:
+            raise ValueError("This Atlas slot is already occupied.")
+        if requested >= limit:
+            raise ValueError("Fill the current Atlas ring before selecting the next ring.")
+        return requested
+
     def _own(self, store, path):
         relative = str(Path(path).relative_to(store.root).as_posix())
         with store.connect() as db:
@@ -281,9 +387,10 @@ class ProjectCatalog:
                 pass
         return store
 
-    def create(self, name, description="", repository=None, project_id=None):
+    def create(self, name, description="", repository=None, project_id=None, *, atlas_slot=None):
         _text(name, "project name", 255, empty=False)
         _text(description, "project description")
+        atlas_slot = self._atlas_slot(atlas_slot)
         repository = self._repository(repository) if repository is not None else None
         with file_lock(self.home / "state/catalog.lock"):
             existing = [
@@ -302,6 +409,11 @@ class ProjectCatalog:
                     if os.path.normcase(p["repository"] or "") == os.path.normcase(repository)
                 }
                 existing = [row for row in self._rows() if row["project_id"] in matching]
+            projects = self._atlas_projects()
+            with self._connect() as db:
+                positions = self._sync_atlas(db, projects)
+            if not existing:
+                atlas_slot = self._new_atlas_slot(positions, projects, atlas_slot)
             identity = (
                 existing[0]["project_id"]
                 if existing
@@ -325,6 +437,8 @@ class ProjectCatalog:
                     "INSERT OR IGNORE INTO projects VALUES(?,?,?,?)",
                     (identity, str(root), name, now()),
                 )
+                if not existing:
+                    db.execute("INSERT INTO atlas_slots VALUES(?,?)", (identity, atlas_slot))
         return self.get(identity)
 
     def register_repository(self, root, repository):
@@ -363,7 +477,9 @@ class ProjectCatalog:
             None,
         )
 
-    def import_project(self, repository, name=None, description="", analyzer=None):
+    def import_project(
+        self, repository, name=None, description="", analyzer=None, *, atlas_slot=None
+    ):
         """Import without source writes; analyzer runs while Python owns run.lock."""
         repository = self._repository(repository)
         _text(description, "project description")
@@ -372,7 +488,11 @@ class ProjectCatalog:
         if project is None:
             reserved_id = new_id()
             project = self.create(
-                name or Path(repository).name, description, repository, project_id=reserved_id
+                name or Path(repository).name,
+                description,
+                repository,
+                project_id=reserved_id,
+                atlas_slot=atlas_slot,
             )
             newly_created = project["project_id"] == reserved_id
         return self._import(project, analyzer, newly_created=newly_created)

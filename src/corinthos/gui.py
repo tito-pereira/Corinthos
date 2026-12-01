@@ -175,6 +175,41 @@ def projects():
     return result
 
 
+def atlas(cursor=0):
+    from corinthos.projects import ProjectCatalog
+
+    snapshot = ProjectCatalog().atlas()
+    total = len(snapshot["projects"])
+    if type(cursor) is not int or not 0 <= cursor <= total:
+        raise IntegrityError("Select a valid Atlas page cursor.")
+    entries = []
+    result = {**snapshot, "projects": entries, "next_cursor": None, "total": total}
+    for index, row in enumerate(snapshot["projects"][cursor:], start=cursor):
+        try:
+            value = {**project_ref(row["root"]), "available": True}
+            if value["project_id"] != row["project_id"]:
+                raise ConflictError("The Atlas project identity has changed.")
+        except (KeyError, OSError, ValueError, IntegrityError, ConflictError):
+            value = {
+                "project_id": row["project_id"],
+                "root": row["root"],
+                "name": row.get("name", "Unavailable project"),
+                "description": "",
+                "workspace_format": row.get("workspace_format", 1),
+                "status": "unavailable",
+                "available": False,
+            }
+        entries.append({**value, "atlas_slot": row["atlas_slot"]})
+        result["next_cursor"] = index + 1 if index + 1 < total else None
+        if len(json.dumps(result).encode()) > 48000:
+            entries.pop()
+            if not entries:
+                raise IntegrityError("This project's metadata exceeds the Atlas page limit.")
+            result["next_cursor"] = index
+            break
+    return result
+
+
 def _op_path(identity):
     return _home() / "operations" / (_id(identity) + ".json")
 
@@ -407,10 +442,21 @@ def operation_cancel(operation_id):
     return _view_op(value)
 
 
-def create(name, description, provider=None, repository=None):
+def create(name, description, provider=None, repository=None, atlas_slot=None):
+    from corinthos.projects import ProjectCatalog
+
     name = _name(name)
     description = _text(description, "Project description", 4000, empty=True)
-    return _start("create", {"name": name, "description": description, "repository": repository})
+    atlas_slot = ProjectCatalog._atlas_slot(atlas_slot)
+    return _start(
+        "create",
+        {
+            "name": name,
+            "description": description,
+            "repository": repository,
+            "atlas_slot": atlas_slot,
+        },
+    )
 
 
 def _containing(path):
@@ -455,8 +501,13 @@ def open_selected(path):
     return _remember(project)
 
 
-def import_selected(path, description="", provider=None, action=None, project=None):
+def import_selected(
+    path, description="", provider=None, action=None, project=None, atlas_slot=None
+):
+    from corinthos.projects import ProjectCatalog
+
     description = _text(description, "Project description", 4000, empty=True)
+    atlas_slot = ProjectCatalog._atlas_slot(atlas_slot)
     if action is not None:
         if action not in {"retry", "discard"}:
             raise IntegrityError("Select Retry or Discard for an incomplete import.")
@@ -480,7 +531,13 @@ def import_selected(path, description="", provider=None, action=None, project=No
     return {
         "operation": _start(
             "import",
-            {"source": str(source), "name": name, "description": description, "provider": provider},
+            {
+                "source": str(source),
+                "name": name,
+                "description": description,
+                "provider": provider,
+                "atlas_slot": atlas_slot,
+            },
             project=selected,
         )
     }
@@ -671,7 +728,12 @@ def _creation_work(identity, op):
         }
     if op["kind"] == "create":
         _change_op(identity, phase="Creating project")
-        value = catalog.create(payload["name"], payload["description"], payload.get("repository"))
+        value = catalog.create(
+            payload["name"],
+            payload["description"],
+            payload.get("repository"),
+            atlas_slot=payload.get("atlas_slot"),
+        )
     else:
 
         def analyzer(project):
@@ -689,7 +751,11 @@ def _creation_work(identity, op):
             catalog.retry_import(selected["project_id"], analyzer)
             if action == "retry"
             else catalog.import_project(
-                payload["source"], payload["name"], payload.get("description", ""), analyzer
+                payload["source"],
+                payload["name"],
+                payload.get("description", ""),
+                analyzer,
+                atlas_slot=payload.get("atlas_slot"),
             )
         )
     project = _remember(project_ref(value["root"]))
