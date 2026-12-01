@@ -83,6 +83,19 @@ describe("Atlas grid and interaction", () => {
     await act(async () => button("Recenter Atlas").click());
     expect(Number(viewport.getAttribute("data-zoom"))).toBeGreaterThanOrEqual(0.45);
   });
+  it("pans and zooms from the keyboard and restores the camera through Home and recenter", async () => {
+    await render(); const viewport = host.querySelector("[data-atlas-viewport]")!;
+    const initial = host.querySelector<HTMLElement>("[data-atlas-world]")!.style.transform;
+    const zoom = Number(viewport.getAttribute("data-zoom"));
+    await act(async () => viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+    expect(host.querySelector<HTMLElement>("[data-atlas-world]")!.style.transform).not.toBe(initial);
+    await act(async () => viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
+    expect(host.querySelector<HTMLElement>("[data-atlas-world]")!.style.transform).toBe(initial);
+    await act(async () => viewport.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true })));
+    expect(Number(viewport.getAttribute("data-zoom"))).toBeGreaterThan(zoom);
+    await act(async () => button("Recenter Atlas").click());
+    expect(host.querySelector<HTMLElement>("[data-atlas-world]")!.style.transform).toBe(initial);
+  });
   it("does not retain a drag when the pointer leaves and releases before the movement threshold", async () => {
     await render();
     const viewport = host.querySelector("[data-atlas-viewport]")!;

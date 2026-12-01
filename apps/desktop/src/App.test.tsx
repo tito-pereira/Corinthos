@@ -44,6 +44,16 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   await click(action);
 }
 describe("project GUI and Definitions",()=>{
+  it("keeps an execution dialog on its project when an earlier tile selection finishes",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.open" && args.params.path==="C:/Project10"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
+    await render();await click("Open project Project11");await click("Open project Project10");await click("Execute Task");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Fixture");
+    await act(async()=>{finish({ok:true,value:{...project,project_id:"another-project",root:"C:/Other",name:"Other"}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector(".atlas-project-panel h2")?.textContent).toBe("Fixture");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Fixture");
+  });
   it("reports a conversation failure owned by the selected project tile",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
