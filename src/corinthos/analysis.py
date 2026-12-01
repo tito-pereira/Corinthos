@@ -7,7 +7,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from corinthos.engine.execution_context import ExecutionContext, new_id
-from corinthos.engine.provider import CommandProvider
+from corinthos.engine.provider import provider_for
 from corinthos.engine.store import EngineStore, now
 from corinthos.engine.workflow import CoreEngine
 from corinthos.filesystem import plain_path
@@ -56,7 +56,7 @@ def _inputs(root):
     return hashlib.sha256(json.dumps(documents, sort_keys=True).encode()).hexdigest()
 
 
-def analyze_project(project, provider=None, *, cancelled=lambda: False):
+def analyze_project(project, provider=None, *, cancelled=lambda: False, native_context=None):
     root = Path(project["root"])
     store = EngineStore(root)
     if not store.repository:
@@ -108,7 +108,13 @@ def analyze_project(project, provider=None, *, cancelled=lambda: False):
             "reused": False,
         }
         if provider:
-            response = CommandProvider(command_for(provider), name=provider).run(
+            if native_context is not None:
+                from corinthos.native_provider import NativeProvider
+
+                command = NativeProvider.from_capture(native_context)
+            else:
+                command = command_for(provider)
+            response = provider_for(command, name=provider).run(
                 request, str(store.source_root), cancelled=cancelled
             )
             engine.result(request["request_id"], response)

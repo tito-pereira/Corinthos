@@ -11,8 +11,9 @@ from corinthos.projects import ProjectCatalog
 
 
 @pytest.fixture
-def catalog(tmp_path, monkeypatch):
+def catalog(tmp_path, monkeypatch, eligible_provider):
     monkeypatch.setenv("CORINTHOS_HOME", str(tmp_path / "home"))
+    eligible_provider()
     monkeypatch.setattr(gui, "_launch_operation", lambda _: None)
     return ProjectCatalog()
 
@@ -94,10 +95,13 @@ def test_lists_are_sqlite_backed_and_selected_groups_only_are_dispatched(
         gui.execute_tasks(project, "fixture", ["unknown"])
 
 
-def test_managed_conversation_isolates_then_applies_external_source(tmp_path, monkeypatch):
+def test_managed_conversation_isolates_then_applies_external_source(
+    tmp_path, monkeypatch, eligible_provider
+):
     from corinthos import providers, runtime
 
     monkeypatch.setenv("CORINTHOS_HOME", str(tmp_path / "home"))
+    eligible_provider()
     source = tmp_path / "source"
     source.mkdir()
     (source / "original.py").write_text("def original():\n    return 1\n")

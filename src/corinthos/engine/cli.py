@@ -49,7 +49,9 @@ def parser():
             command.add_argument("--file", required=True)
         if action in {"run", "codemaster", "integrate"}:
             command.add_argument("--group", action="append", required=True)
-            command.add_argument("--command-json", required=True)
+            execution = command.add_mutually_exclusive_group(required=True)
+            execution.add_argument("--command-json")
+            execution.add_argument("--provider", choices=("codex", "claude", "gemini", "grok"))
             command.add_argument("--max-attempts", type=int, default=3)
             command.add_argument("--timeout", type=float, default=3600)
         if action in {"codemaster", "integrate"}:
@@ -141,10 +143,11 @@ def execute(args):
         return {name: str(path) for name, path in store.export_task(args.task).items()}
     if args.action in {"codemaster", "integrate"}:
         from corinthos.engine.integration import IntegrationQueue, run_pipeline
+        from corinthos.providers import command_for
 
         options = dict(
-            command=json.loads(args.command_json),
-            provider_name=args.provider_name,
+            command=command_for(args.provider) if args.provider else json.loads(args.command_json),
+            provider_name=args.provider or args.provider_name,
             publish=not args.local,
             remote=args.remote,
             base=args.base,
@@ -175,8 +178,14 @@ def execute(args):
         if args.action == "recover":
             return engine.recover(args.run_id)
         if args.action == "run":
+            from corinthos.providers import command_for
+
             return engine.run_groups(
-                args.group, json.loads(args.command_json), args.max_attempts, args.timeout
+                args.group,
+                command_for(args.provider) if args.provider else json.loads(args.command_json),
+                args.max_attempts,
+                args.timeout,
+                provider_name=args.provider or "command",
             )
     raise ValueError("Unsupported engine operation.")
 
@@ -184,6 +193,12 @@ def execute(args):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        from corinthos.provider_service import require_access, require_dispatch
+
+        if args.action not in {"cancel", "recover", "report"}:
+            require_access()
+        if args.action in {"run", "codemaster", "integrate"}:
+            require_dispatch(getattr(args, "provider", None))
         value = execute(args)
         print(json.dumps(value, ensure_ascii=True, indent=2))
         return (

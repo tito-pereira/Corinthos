@@ -16,7 +16,7 @@ from langgraph.graph import END, START, StateGraph
 
 from corinthos.core_tooling import GraphService, GuidanceLoader, ToolingError
 from corinthos.engine.execution_context import ExecutionContext, new_id
-from corinthos.engine.provider import CommandProvider, validate_response
+from corinthos.engine.provider import provider_for, validate_response
 from corinthos.engine.store import EngineStore, now
 from corinthos.engine.telemetry import Telemetry
 from corinthos.filesystem import file_lock, plain_path
@@ -705,7 +705,13 @@ class CoreEngine:
                 and 0 < len(external_id) <= 256
                 else prepared["request_id"]
             )
-            self.telemetry.usage(operation, request_id=usage_id, provider=provider.name, **allowed)
+            self.telemetry.usage(
+                operation,
+                request_id=usage_id,
+                provider=provider.name,
+                model=response.get("model"),
+                **allowed,
+            )
             self.result(prepared["request_id"], response)
         return response
 
@@ -868,7 +874,7 @@ class CoreEngine:
             raise ValueError("Select distinct groups and a positive bounded attempt limit.")
         groups = [self.store.get("group", group_id) for group_id in group_ids]
         context = ExecutionContext(self.store.project_id, new_id(), str(self.store.root))
-        provider = CommandProvider(command, timeout=timeout, name=provider_name)
+        provider = provider_for(command, timeout=timeout, name=provider_name)
         self._provider_name = provider_name
         self._external_cancelled = cancelled
         self.store.new_run(context)

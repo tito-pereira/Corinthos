@@ -8,6 +8,8 @@ import pytest
 
 from corinthos.application import sidecar
 
+pytestmark = pytest.mark.usefixtures("eligible_provider")
+
 
 def _call(method, request_id, **params):
     value = {"jsonrpc": "2.0", "method": method, "params": params}

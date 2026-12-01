@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from corinthos.engine.execution_context import ExecutionContext, new_id
-from corinthos.engine.provider import CommandProvider, validate_response
+from corinthos.engine.provider import provider_for, validate_response
 from corinthos.engine.store import EngineStore, now
 from corinthos.filesystem import file_lock, plain_path
 from corinthos.process_control import start_process
@@ -403,7 +403,7 @@ class IntegrationQueue:
                     (json.dumps(request), request["request_id"]),
                 )
             return engine._dispatch(
-                request, context, CommandProvider(command, name=provider_name, timeout=self.timeout)
+                request, context, provider_for(command, name=provider_name, timeout=self.timeout)
             )
 
     def integrate(
@@ -420,6 +420,8 @@ class IntegrationQueue:
         on_started=None,
         _ownership=None,
     ):
+        if command is not None and reviewer is None:
+            command = provider_for(command, name=provider_name, timeout=self.timeout)
         if not group_ids or len(group_ids) != len(set(group_ids)):
             raise ValueError("Select distinct groups for serial integration.")
         context = None
@@ -605,6 +607,7 @@ def run_pipeline(
 ):
     from corinthos.engine.workflow import CoreEngine
 
+    command = provider_for(command, name=provider_name, timeout=timeout)
     queue = IntegrationQueue(root, cancelled=cancelled, timeout=timeout)
     with file_lock(queue.store.base / "run.lock", blocking=False) as ownership:
         snapshots = queue.preflight(group_ids, base)

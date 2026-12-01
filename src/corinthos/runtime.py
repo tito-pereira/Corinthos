@@ -444,10 +444,37 @@ def start(
     claims=None,
     timeout=3600,
     prepared_prompt=None,
+    provider_context=None,
 ):
+    from corinthos.native_provider import NativeProvider
+    from corinthos.provider_service import require_dispatch
+    from corinthos.provider_settings import PROVIDERS
+
+    binding = require_dispatch(provider if provider in PROVIDERS else None)
     project = open_project(root)
     root = Path(project["root"])
-    command = validate_command(command if command is not None else command_for(provider))
+    native = None
+    if provider in PROVIDERS:
+        if command is not None:
+            raise IntegrityError(
+                "Native provider execution uses the connected client, not command overrides."
+            )
+        if provider_context is None:
+            from corinthos.model_potency import model_selection
+            from corinthos.skills import show_skill
+
+            potency = "Medium" if skill == "conversation" else None
+            if skill != "conversation":
+                selected = show_skill(root, skill)
+                potency = model_selection(root, skill, {}, provider, selected["content"])[
+                    "model_potency"
+                ]
+            provider_context = NativeProvider.capture(provider, potency, timeout=timeout)
+        native = provider_context
+        NativeProvider.from_capture(native, timeout=timeout)
+        command = binding["command"]
+    else:
+        command = validate_command(command if command is not None else command_for(provider))
     claims = _claims([] if claims is None else claims)
     if project.get("managed"):
         if group is not None:
@@ -490,7 +517,10 @@ def start(
             + prompt,
             encoding="utf-8",
         )
-        atomic_json(target / "request.json", {"command": command, "timeout": timeout})
+        atomic_json(
+            target / "request.json",
+            {"command": command, "timeout": timeout, "provider_binding": binding, "native": native},
+        )
         now = time.time()
         runs[run_id] = {
             "run_id": run_id,

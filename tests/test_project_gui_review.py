@@ -11,9 +11,10 @@ from corinthos.projects import ProjectCatalog
 
 
 def test_default_project_list_keeps_recent_legacy_projects_but_explicit_home_is_scoped(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, eligible_provider
 ):
     monkeypatch.setenv("CORINTHOS_HOME", str(tmp_path / "home"))
+    eligible_provider()
     legacy = service.project_init(tmp_path / "legacy")
     managed = ProjectCatalog().create("Managed")
     assert cli.main(["project", "list"]) == 0

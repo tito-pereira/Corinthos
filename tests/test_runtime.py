@@ -15,6 +15,8 @@ from corinthos import continuity, runtime
 from corinthos.errors import ConflictError, IntegrityError
 from corinthos.workspace import group_paths, initialize, open_project
 
+pytestmark = pytest.mark.usefixtures("eligible_provider")
+
 
 def test_provider_executable_is_pinned_before_cwd_changes(monkeypatch):
     from corinthos.providers import validate_command

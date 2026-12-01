@@ -59,7 +59,7 @@ def diagnostics():
         "python_implementation": platform.python_implementation(),
         "python_version": platform.python_version(),
         "workspace_format": workspace.WORKSPACE_FORMAT,
-        "gui_pages": ["main", "project"],
+        "gui_pages": ["main", "project", "definitions"],
     }
 
 
@@ -74,6 +74,12 @@ OPERATIONS = {
     "projects.list": projects_list,
     "providers.status": lambda root=None: {"providers": providers.show_providers(root)},
     "provider.configure": providers.configure_provider,
+    "provider.settings": provider_service.get,
+    "provider.connect": provider_service.connect,
+    "provider.refresh": provider_service.refresh,
+    "provider.disconnect": provider_service.disconnect,
+    "provider.model": provider_service.set_model,
+    "provider.operation": gui.operation_get,
     "skill.list": lambda root: {"skills": list_skills(root)},
     "skill.show": show_skill,
     "skill.run": runtime.start,
@@ -116,6 +122,30 @@ OPERATIONS = {
 }
 
 
+def _admit(method, params):
+    protected = method.startswith(("project.", "projects.", "skill.", "continuity.")) or method in {
+        "cleanup",
+        "engine.status",
+        "run.integrate",
+        "gui.projects",
+        "gui.create",
+        "gui.open",
+        "gui.import",
+        "gui.summary",
+        "gui.execute",
+        "gui.conversation.send",
+    }
+    protected = protected or method == "gui.conversation.open" and params.get("project") is not None
+    protected = protected or method == "gui.run.action" and params.get("action") == "apply"
+    if protected:
+        provider_service.require_access()
+    if method in {"skill.run", "gui.execute", "gui.conversation.send"}:
+        provider = params.get("provider")
+        provider_service.require_dispatch(
+            provider if provider in {"codex", "claude", "gemini", "grok"} else None
+        )
+
+
 def invoke(method, params):
     if method not in OPERATIONS:
         raise KeyError(method)
@@ -132,7 +162,9 @@ def invoke(method, params):
         params = {**params, "root": str(Path(params["root"]).absolute())}
     if method.startswith("gui."):
         try:
+            _admit(method, params)
             return {"ok": True, "value": operation(**params)}
         except (IntegrityError, ValueError, OSError, RuntimeError) as error:
             return {"ok": False, "error": str(error)[:2048]}
+    _admit(method, params)
     return operation(**params)

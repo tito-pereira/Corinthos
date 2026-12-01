@@ -103,6 +103,9 @@ def execute(args):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        from corinthos.provider_service import require_access
+
+        require_access()
         value = execute(args)
         print(json.dumps(value, ensure_ascii=True, indent=2))
         return (

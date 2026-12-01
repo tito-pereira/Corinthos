@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 
+import pytest
+
 from corinthos.project_cli import main
+
+pytestmark = pytest.mark.usefixtures("eligible_provider")
 
 
 def test_create_show_and_external_relink_share_catalog(tmp_path, capsys):

@@ -7,9 +7,21 @@ from corinthos.engine.store import EngineStore
 from corinthos.engine.telemetry import Telemetry
 
 
-def execute(root, group_ids, provider, *, cancelled=lambda: False, on_started=None):
+def execute(
+    root, group_ids, provider, *, cancelled=lambda: False, on_started=None, native_context=None
+):
     from corinthos.engine.workflow import CoreEngine
+    from corinthos.provider_service import ensure_dispatch, require_dispatch
     from corinthos.providers import command_for
+
+    if native_context is not None:
+        from corinthos.native_provider import NativeProvider
+
+        ensure_dispatch(provider, native_context["binding"], cancelled=cancelled)
+        command = NativeProvider.from_capture(native_context)
+    else:
+        require_dispatch(provider if provider in {"codex", "claude", "gemini", "grok"} else None)
+        command = command_for(provider)
 
     if EngineStore(root).managed:
         from corinthos.engine.integration import run_pipeline
@@ -17,7 +29,7 @@ def execute(root, group_ids, provider, *, cancelled=lambda: False, on_started=No
         return run_pipeline(
             root,
             group_ids,
-            command_for(provider),
+            command,
             provider_name=provider,
             cancelled=cancelled,
             on_started=on_started,
@@ -25,7 +37,7 @@ def execute(root, group_ids, provider, *, cancelled=lambda: False, on_started=No
     with CoreEngine(root) as engine:
         return engine.run_groups(
             group_ids,
-            command_for(provider),
+            command,
             provider_name=provider,
             cancelled=cancelled,
             on_started=on_started,

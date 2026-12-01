@@ -259,6 +259,18 @@ class ProviderSettings:
 
         return self._change(apply)
 
+    def invalidate(self, provider, generation):
+        _provider(provider)
+
+        def apply(value):
+            if value["selected_provider"] != provider or value["generation"] != generation:
+                return False
+            value["providers"][provider]["observation"] = None
+            value["generation"] = uuid4().hex
+            return True
+
+        return self._change(apply)
+
     def set_tier(self, provider, tier, model, effort=None, *, generation=None):
         _provider(provider)
         _tier(tier)

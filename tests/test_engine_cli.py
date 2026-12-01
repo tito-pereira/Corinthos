@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
 
+import pytest
+
 from corinthos.application.service import invoke
 from corinthos.engine.cli import standalone
+
+pytestmark = pytest.mark.usefixtures("eligible_provider")
 
 
 def test_standalone_cli_and_shared_queries_use_the_same_project(tmp_path, capsys):

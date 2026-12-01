@@ -244,6 +244,22 @@ def _launch_operation(identity):
 
 
 def _start(kind, payload, *, project=None):
+    if kind in {"create", "import", "conversation", "execute"}:
+        from corinthos.provider_service import require_access, require_dispatch
+        from corinthos.provider_settings import PROVIDERS
+
+        require_access()
+        provider = payload.get("provider")
+        if provider in PROVIDERS:
+            from corinthos.native_provider import NativeProvider
+
+            require_dispatch(provider)
+            payload = {
+                **payload,
+                "native_context": NativeProvider.capture(provider, "Medium")
+                if kind == "conversation"
+                else NativeProvider(provider).capture_data,
+            }
     with file_lock(_home() / "dispatch.lock"):
         paths = (
             sorted((_home() / "operations").glob("*.json"), key=lambda p: p.stat().st_mtime)
@@ -662,6 +678,7 @@ def _creation_work(identity, op):
                 project,
                 payload.get("provider"),
                 cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
+                native_context=payload.get("native_context"),
             )
 
         _change_op(identity, phase="Importing project")
@@ -865,12 +882,22 @@ def _conversation_work(identity, op):
         else "This is the Main conversation. No project is selected. Give general guidance; do not perform project work, invoke project skills or use a remembered project."
     )
     prompt = f"You are the Corinthos conversation agent.\n{context}\n\nConversation:\n{history}\n\nUser: {op['payload']['message']}\nRespond directly in readable text. Use the isolated workspace for project work; applying changes to the canonical project is a separate explicit user action."
+    native_context = op["payload"].get("native_context")
+    if native_context is not None:
+        from corinthos.provider_service import ensure_dispatch
+
+        ensure_dispatch(
+            op["payload"]["provider"],
+            native_context["binding"],
+            cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
+        )
     run = runtime.start(
         value["root"],
         "conversation",
         provider=op["payload"]["provider"],
         prepared_prompt=prompt,
         claims=_claims_for(value["root"]) if value["kind"] == "project" else [],
+        provider_context=native_context,
     )
     _update_message(value["conversation_id"], identity, run_id=run["run_id"], status="RUNNING")
     try:
@@ -1085,6 +1112,7 @@ def _task_work(identity, op):
             op["payload"]["provider"],
             on_started=started,
             cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
+            native_context=op["payload"].get("native_context"),
         )
         _check_cancel(identity)
         if result["status"] != "success":

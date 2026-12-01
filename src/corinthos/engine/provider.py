@@ -13,6 +13,19 @@ _LIMIT = 2_000_000
 _STATUSES = {"success", "changes-needed", "blocked"}
 
 
+def provider_for(command, *, timeout=3600, name="command"):
+    from corinthos.native_provider import NativeProvider
+    from corinthos.provider_settings import PROVIDERS
+
+    if isinstance(command, (CommandProvider, NativeProvider)):
+        if command.name != name:
+            raise ValueError("The admitted provider does not match the execution request.")
+        return command
+    if name in PROVIDERS:
+        return NativeProvider(name, timeout=timeout)
+    return CommandProvider(command, timeout=timeout, name=name)
+
+
 def validate_response(value):
     if not isinstance(value, dict) or value.get("status") not in _STATUSES:
         raise ValueError("Provider response needs status: success, changes-needed or blocked.")

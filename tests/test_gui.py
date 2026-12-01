@@ -13,6 +13,8 @@ from corinthos import gui, providers, runtime, workspace
 from corinthos.errors import ConflictError
 from corinthos.filesystem import read_json
 
+pytestmark = pytest.mark.usefixtures("eligible_provider")
+
 
 @pytest.fixture
 def local_provider(tmp_path, monkeypatch):

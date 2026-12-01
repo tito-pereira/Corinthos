@@ -105,6 +105,20 @@ def test_disconnect_keeps_preference_but_locks_projects(connection):
     assert not value["project_access"]
 
 
+def test_pending_first_connection_can_be_restored_without_preference(connection):
+    operation = provider_service.connect("codex")
+    value = provider_service.get()
+    assert value["preferred_provider"] is None
+    assert value["operation_id"] == operation["operation_id"]
+    gui._change_op(operation["operation_id"], status="CANCELLED")
+    assert provider_service.get()["operation_id"] is None
+
+
+def test_gemini_low_recommendation_uses_flash_when_no_lite_model():
+    models = [{"id": "gemini-pro", "is_default": True}, {"id": "gemini-flash", "is_default": False}]
+    assert provider_service.recommendations("gemini", models)["Low"] == "gemini-flash"
+
+
 def test_refresh_keeps_unchanged_account_generation_and_failure_locks(connection, monkeypatch):
     queued = provider_service.connect("codex")
     provider_service.perform(queued["operation_id"], gui._read_op(queued["operation_id"]))
@@ -122,3 +136,38 @@ def test_refresh_keeps_unchanged_account_generation_and_failure_locks(connection
     with pytest.raises(RuntimeError, match="unavailable"):
         provider_service.perform(failed["operation_id"], gui._read_op(failed["operation_id"]))
     assert not provider_service.get()["project_access"]
+
+
+def test_refresh_of_changed_account_invalidates_old_proof_until_reconnect(connection, monkeypatch):
+    queued = provider_service.connect("codex")
+    settings = ProviderSettings()
+    generation = settings.read()["generation"]
+    settings.observe("codex", generation, paid(account_id="original-account"))
+    refreshed = provider_service.refresh()
+    monkeypatch.setattr(
+        provider_service,
+        "_adapter",
+        lambda _: SimpleNamespace(probe=lambda *a, **k: paid(account_id="changed-account")),
+    )
+    with pytest.raises(IntegrityError, match="account changed"):
+        provider_service.perform(refreshed["operation_id"], gui._read_op(refreshed["operation_id"]))
+    assert settings.read()["generation"] != generation
+    assert not provider_service.get()["project_access"]
+    assert queued["operation_id"]
+
+
+def test_account_switch_during_admission_cannot_mix_proof_with_new_connection(
+    connection, monkeypatch
+):
+    operation = provider_service.connect("codex")
+    provider_service.perform(operation["operation_id"], gui._read_op(operation["operation_id"]))
+    original = ProviderSettings.require_access
+
+    def switched(settings, *args, **kwargs):
+        access = original(settings, *args, **kwargs)
+        settings.select("gemini")
+        return access
+
+    monkeypatch.setattr(ProviderSettings, "require_access", switched)
+    with pytest.raises(IntegrityError, match="connection changed"):
+        provider_service.require_dispatch("codex")
