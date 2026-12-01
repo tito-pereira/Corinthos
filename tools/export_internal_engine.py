@@ -20,6 +20,10 @@ _BASE_MODULES = (
     "project_cli.py",
     "analysis.py",
     "model_potency.py",
+    "provider_settings.py",
+    "provider_discovery.py",
+    "provider_service.py",
+    "native_provider.py",
     "testing.py",
     "resources/__init__.py",
 )
@@ -146,7 +150,7 @@ def _inputs(source):
         read(package + name)
     for name in _ENGINE_MODULES:
         read(package + "engine/" + name)
-    for directory in ("engine", "core_tooling"):
+    for directory in ("engine", "core_tooling", "provider_adapters"):
         root = _plain(source / package / directory)
         for path in sorted(root.rglob("*.py")):
             if any(
@@ -157,6 +161,7 @@ def _inputs(source):
     read("LICENSE")
     read("docs/internal-engine.md", "README.md")
     read("docs/managed-projects.md", "managed-projects.md")
+    read("docs/providers.md", "providers.md")
     notices = read("docs/third-party.md", "THIRD-PARTY.md")
     payload["THIRD-PARTY.md"] = notices.replace(b"(../LICENSE)", b"(LICENSE)")
     resource_root = package + "resources/core_tooling/"

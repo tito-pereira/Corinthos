@@ -27,7 +27,7 @@ corinthos project retry --project-id PROJECT_ID
 corinthos project analyze --root MANAGED_PROJECT
 ```
 
-The standalone distribution supports the same `project` commands. [Managed projects](managed-projects.md) describes catalog/storage ownership, retained failures, model mappings and CI. Concrete provider mappings remain blank until configured; logical skill defaults are supplied. Use a provider JSON adapter explicitly when model inference is wanted during import/analysis.
+The standalone distribution supports the same `project` commands. [Managed projects](managed-projects.md) describes catalog/storage ownership, retained failures, model mappings and CI. Logical skill defaults are supplied; global SQLite settings supply concrete models. Configure provider access and tiers through the installed application's Definitions or full provider CLI before using project functions. A manual copy uses those same per-user settings and vendor-installed clients; provider state and credentials are not exported. See [provider setup](providers.md).
 
 The earlier engine initialization remains available for existing directory-based workflows. Use absolute paths and keep the IDs returned by each command:
 
@@ -101,16 +101,16 @@ Managed projects can create a unique group branch/worktree and run the complete 
 
 ```text
 corinthos engine add-group --root PROJECT --idea IDEA_ID --title "Independent change"
-corinthos engine codemaster --root PROJECT --group GROUP_ID --command-json '["/absolute/provider","argument"]'
-corinthos engine integrate --root PROJECT --group GROUP_ID --command-json '["/absolute/provider","argument"]' --local
+corinthos engine codemaster --root PROJECT --group GROUP_ID --provider codex
+corinthos engine integrate --root PROJECT --group GROUP_ID --provider codex --local
 ```
 
-The full pipeline plans empty groups, executes ordered tasks, validates group code without merging, publishes pull requests through an authenticated GitHub CLI, and serially tests merge candidates against the current remote base before normal non-force publication. It preserves the external source checkout and complete attempt histories. Configure Git identity/remotes, native JSON provider adapter and testing/checks.json first; missing publication/check capabilities produce a retained blocked outcome. `--local` validates without pushing or creating a pull request. It is not evidence of a remote merge.
+The full pipeline plans empty groups, executes ordered tasks, validates group code without merging, publishes pull requests through an authenticated GitHub CLI, and serially tests merge candidates against the current remote base before normal non-force publication. It preserves the external source checkout and complete attempt histories. Configure Git identity/remotes, paid native provider access, model tiers and testing/checks.json first; missing publication/check capabilities produce a retained blocked outcome. `--local` validates without pushing or creating a pull request. It is not evidence of a remote merge.
 
 For the task loop alone:
 
 ```text
-corinthos engine run --root PROJECT --group GROUP_ID --command-json '["/absolute/provider","argument"]'
+corinthos engine run --root PROJECT --group GROUP_ID --provider codex
 corinthos engine report --root PROJECT --run-id RUN_ID
 corinthos engine report --root PROJECT --run-id RUN_ID --budget 100000
 corinthos engine report --root PROJECT --run-id RUN_ID --full
@@ -120,7 +120,7 @@ corinthos engine recover --root PROJECT --run-id RUN_ID
 
 The adapter is a native argument vector executed without a shell in the bound worktree. It receives one JSON request on stdin and returns one JSON response on stdout. The request includes the stage, task/attempt context, loaded `instructions`, graph context, `action_receipts` and explicit response instructions. The response requires `status` and `report`; optional `instructions`, `findings`, `tasks` and scoped `usage` follow that contract. Check `engine run --help` for timeout and attempt-limit arguments.
 
-Existing arbitrary Codex or Claude commands are not automatically JSON-protocol adapters. A wrapper may need to translate the request into the provider's supported invocation and return the result in this schema. Controlled real-process fixtures test the engine; they do not establish live provider behavior or billing accuracy. No provider account or credentials are copied into this distribution.
+Built-in native adapters translate this contract to Claude, Codex, Gemini and Grok, including concrete SQLite model choices and structured results. Native conversations use the Medium tier; reasoning skills use their declared potency. Public project/command entry points require current paid verification, and queued choices cannot silently change. The mutually exclusive `--command-json` extension remains available for explicitly configured custom adapters; it does not bypass the account policy. Controlled fixtures verify all four protocols; live acceptance remains Codex-only. No provider account or credentials are copied into this distribution.
 
 When a provider actually exposes request-level usage, the response can include:
 

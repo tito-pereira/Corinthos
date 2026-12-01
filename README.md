@@ -2,7 +2,7 @@
 
 Corinthos is a local Python application with a reusable LangGraph workflow core, SQLite project memory, Ponytail engineering guidance, Graphify code retrieval and passive usage/timing reports. One installation serves multiple independent projects.
 
-The repository retains the existing two-page desktop, project-workspace operations and installed-app Update for reuse. The internal core has its own explicit CLI and data namespace. Legacy `.corinthos` and `.nukytera` project state is preserved; no automatic migration is supplied.
+The desktop provides Main, Project and Definitions pages, with native coding-provider connections, global model tiers and installed-app Update. The internal core has its own explicit CLI and data namespace. Legacy `.corinthos` and `.nukytera` project state is preserved; no automatic migration is supplied.
 
 ## Start from source
 
@@ -33,7 +33,7 @@ corinthos engine init --root <absolute-project-path>
 corinthos engine idea add --root <project> --title "Improve the application"
 corinthos engine group add --root <project> --idea <idea-id> --title "Independent work" --worktree <working-directory>
 corinthos engine task add --root <project> --group <group-id> --title "Implement the change" --description "Goal and required behavior"
-corinthos engine run --root <project> --group <group-id> --command-json '["/absolute/provider","argument"]'
+corinthos engine run --root <project> --group <group-id> --provider codex
 corinthos engine report --root <project> --run-id <run-id>
 ```
 
@@ -41,7 +41,7 @@ The core executes ordered tasks through the shared implementation/review/guide a
 
 Relevant skills and workflows explicitly load pinned Ponytail instruction bodies and run scoped Graphify commands before provider dispatch. Code-only graphs identify their source worktree/content generation. Generated Markdown exports and graph artifacts can be recreated from their authoritative sources.
 
-The command adapter accepts one JSON request on stdin and returns a JSON report on stdout. Existing arbitrary Codex/Claude command configurations may need an adapter to this contract. Controlled real-process fixtures verify the loop and synthetic usage accounting; live provider behavior and billing are not established by those fixtures. See [manual core use and provider contract](docs/internal-engine.md).
+Built-in adapters translate structured engine requests and conversations through Claude, Codex, Gemini and Grok's native clients. Definitions discovers installed tools, verifies eligible paid access and stores High/Medium/Low model mappings in global SQLite; project Markdown does not override them. First launch selects no provider, and successful connections are remembered. Controlled processes verify all four protocols; live acceptance is Codex-only. See [provider connections](docs/providers.md) and [manual core use](docs/internal-engine.md).
 
 Passive reports distinguish reported, estimated and unavailable usage, operation timing, retries and waiting evidence. Telemetry does not decide task outcomes. Dynamic group admission, per-merge updater scheduling, hosted schedules, Atlas and default evaluator twins remain outside this implementation.
 
@@ -49,7 +49,7 @@ For a separate copy containing only the engine and manual skills, run `python to
 
 ## Retained workspace skill execution
 
-Configure a native executable and its arguments as a JSON array. The executable receives a UTF-8 prompt on stdin, runs without a shell and must implement the selected skill. Choose arguments supported by your installed provider. Live Codex/Claude behavior has not been verified for this redesign.
+Use Definitions or `corinthos provider connect codex` to connect a native client, then inspect the returned operation with `corinthos provider operation OPERATION_ID`. The global SQLite model tiers control skill execution; conversations use Medium. Custom native executable/argument JSON arrays remain an explicit extension for existing integrations, subject to the same paid-access policy.
 
 ```text
 corinthos provider configure local --command-json '["/absolute/provider","argument"]'
@@ -77,7 +77,7 @@ Cleanup saves the summary before removing temporary artifacts, preserves pending
 
 ## Desktop and verification
 
-The Windows desktop has two pages: Main and Project. Main conversation is independent of remembered projects; Project conversation uses its workspace instructions, context and local skills. The left sidebar provides project creation/resumption/import or project ideas/tasks/execution, with Update anchored in its footer. The locally packaged temple/wordmark reference supplies the navy, silver, gold and cyan identity. See the [GUI guide](docs/gui.md).
+The Windows desktop has Main, Project and Definitions pages. Main conversation is independent of remembered projects; Project conversation uses its workspace instructions, context and local skills. Their sidebar provides project creation/resumption/import or project ideas/tasks/execution, with Update in its footer. Definitions has no sidebar and owns provider connections and model choices, alongside placeholder Language and Dark Mode controls. Current paid verification enables project access; Update, connection recovery and owned status/cancellation remain available when locked. The packaged reference supplies the existing identity. See the [GUI guide](docs/gui.md).
 
 Managed creation uses the shared deterministic Python operation. Import registers the selected external repository, preserves the description and performs graph-first analysis. Idea List shows decisions, Task List shows implementation groups, and Execute Task selects groups for codemaster; empty views show `Nothing Yet`. Resume retains recent projects and Choose Other. Project conversation results keep their scoped Apply/Discard/Cancel behavior. See [backend operations](docs/backend.md), [managed projects](docs/managed-projects.md) and [architecture](docs/architecture.md).
 
@@ -87,6 +87,6 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-Tests cover disposable workspace preservation, controlled real worker overlap/conflicts, core task attempts, actual pinned Graphify fixture commands, guidance delivery, scoped usage accounting and retained Update safeguards. Controlled providers do not establish live AI-provider correctness. CI also checks installed resources and the native bridge. The retained desktop interactions continue through their existing workspace API; the core/report interface is available for later UI integration. No release publication or real user-project migration is part of this snapshot.
+Tests cover disposable workspace preservation, controlled real worker overlap/conflicts, core task attempts, actual pinned Graphify fixture commands, native provider protocols, paid-access admission, model binding, scoped usage accounting and retained Update safeguards. Controlled providers do not establish live AI-provider correctness. CI also checks installed resources and the native bridge. Desktop conversations use native adapters, and selected groups enter the managed codemaster pipeline. No release publication or real user-project migration is part of this snapshot.
 
 Corinthos is licensed under [MPL-2.0](LICENSE). Bundled guidance and tooling retain their [upstream licenses](docs/third-party.md).

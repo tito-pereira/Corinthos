@@ -3,7 +3,10 @@
 
 import hashlib
 import json
+import os
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -49,6 +52,10 @@ def source_fixture(tmp_path):
         "project_cli.py",
         "analysis.py",
         "model_potency.py",
+        "provider_settings.py",
+        "provider_discovery.py",
+        "provider_service.py",
+        "native_provider.py",
         "testing.py",
         "resources/__init__.py",
         "engine/__init__.py",
@@ -65,6 +72,12 @@ def source_fixture(tmp_path):
         "core_tooling/__init__.py",
         "core_tooling/guidance.py",
         "core_tooling/graphify.py",
+        "provider_adapters/__init__.py",
+        "provider_adapters/transport.py",
+        "provider_adapters/codex.py",
+        "provider_adapters/claude.py",
+        "provider_adapters/gemini.py",
+        "provider_adapters/grok.py",
     ]
     for relative in paths:
         path = package / relative
@@ -105,6 +118,7 @@ def source_fixture(tmp_path):
     (source / "docs").mkdir()
     (source / "docs/internal-engine.md").write_text("# Manual internal engine\n")
     (source / "docs/managed-projects.md").write_text("# Managed projects\n")
+    (source / "docs/providers.md").write_text("# Native provider connections\n")
     (source / "docs/third-party.md").write_text("# Required notices\nSee [license](../LICENSE).\n")
     (source / "LICENSE").write_text("MPL-2.0\n")
     for relative in (
@@ -210,3 +224,38 @@ def test_missing_shared_api_is_rejected_before_creating_distribution(tmp_path):
     with pytest.raises(ValueError, match="api.py"):
         export(source, target)
     assert not target.exists()
+
+
+def test_exported_provider_settings_and_gate_work_without_gui_modules(tmp_path):
+    target = tmp_path / "manual"
+    export = runpy.run_path(str(EXPORTER))["export_engine"]
+    export(EXPORTER.parents[1], target)
+    code = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+sys.modules['corinthos.gui'] = None
+sys.modules['corinthos.application'] = None
+from corinthos import provider_settings, provider_service, native_provider
+from corinthos.errors import IntegrityError
+assert Path(provider_settings.__file__).is_relative_to(Path(sys.argv[1]))
+assert Path(native_provider.__file__).is_relative_to(Path(sys.argv[1]))
+for provider in provider_settings.PROVIDERS:
+    assert Path(provider_service._adapter(provider).__file__).is_relative_to(Path(sys.argv[1]))
+assert provider_settings.ProviderSettings().read()['preferred_provider'] is None
+try:
+    provider_service.require_access()
+except IntegrityError:
+    pass
+else:
+    raise AssertionError('Standalone provider gate admitted an unverified account')
+print('Standalone SQLite routing and account gate verified without GUI modules')
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code, str(target / "src")],
+        env={**os.environ, "CORINTHOS_HOME": str(tmp_path / "state")},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
