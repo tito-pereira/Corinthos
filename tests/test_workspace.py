@@ -29,7 +29,7 @@ def test_initialize_packages_all_skills_and_preserves_local_content(tmp_path):
 
     assert first == second == open_project(project)
     assert first["workspace_format"] == 1
-    assert len(list((project / ".agents/skills").iterdir())) == 17
+    assert len(list((project / ".agents/skills").iterdir())) == 21
     assert (project / "repo/source.txt").read_text(encoding="utf-8") == "original source"
     assert (project / "context/PROJECT.md").read_text(encoding="utf-8") == "Custom purpose"
     assert (project / "AGENTS.md").read_text(encoding="utf-8") == "Custom instructions"
@@ -38,24 +38,23 @@ def test_initialize_packages_all_skills_and_preserves_local_content(tmp_path):
     assert (project / "context/ARQUITECTURE.md").read_bytes() == b"Existing architecture\r\n"
 
 
-def test_blueprint_inventory_and_normalized_cleanup_boundaries():
+def test_blueprint_inventory_and_python_cleanup_boundaries():
     blueprint = files("corinthos.resources").joinpath("blueprint")
     inventory = json.loads(blueprint.joinpath("provenance.json").read_text(encoding="utf-8"))
-    assert len(inventory["files"]) == 20
-    assert sum(row["path"].endswith("/SKILL.md") for row in inventory["files"]) == 17
+    assert len(inventory["files"]) == 25
+    assert sum(row["path"].endswith("/SKILL.md") for row in inventory["files"]) == 21
     for row in inventory["files"]:
         data = blueprint.joinpath(row["path"]).read_bytes()
         assert hashlib.sha256(data).hexdigest() == row["sha256"]
         assert b'"/task_?/' not in data
         assert b'"/task_?_agents/' not in data
-    for name, action in (
-        ("clean-reports", "reports"),
-        ("orchestrator", "group"),
-        ("docs-updater", "planning"),
-    ):
+    for name in ("clean-reports", "orchestrator"):
         text = blueprint.joinpath(f".agents/skills/{name}/SKILL.md").read_text(encoding="utf-8")
-        assert f"corinthos cleanup {action}" in text
-        assert "summary" in text
+        assert "no independent model invocation" in text
+        assert "Python" in text
+        assert "corinthos cleanup" not in text
+    clean = blueprint.joinpath(".agents/skills/clean-reports/SKILL.md").read_text()
+    assert "Do not clear SQLite report bodies" in clean
 
 
 @pytest.mark.parametrize("name", [".corinthos", ".nukytera"])

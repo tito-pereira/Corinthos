@@ -31,8 +31,14 @@ from corinthos.update_release import create_bundle
 from corinthos.update_release import main as release_main
 
 
+def _write_marker(path, value, minimum_bytes=0):
+    # Valid JSON whitespace exercises byte limits without thousands of fixture files.
+    data = json.dumps(value).encode()
+    path.write_bytes(data + b" " * max(0, minimum_bytes - len(data)))
+
+
 @pytest.fixture
-def signed_candidate(tmp_path, monkeypatch):
+def signed_candidate(tmp_path, monkeypatch, request):
     candidate = tmp_path / "candidate"
     candidate.mkdir()
     for name in (
@@ -61,16 +67,16 @@ def signed_candidate(tmp_path, monkeypatch):
         for path in candidate.rglob("*")
     ]
     entries.append("file:installation.json")
-    (candidate / "installation.json").write_text(
-        json.dumps(
-            {
-                "schema": 1,
-                "owner": "corinthos-core",
-                "state": "staged",
-                "version": "0.1.1",
-                "entries": sorted(entries),
-            }
-        )
+    _write_marker(
+        candidate / "installation.json",
+        {
+            "schema": 1,
+            "owner": "corinthos-core",
+            "state": "staged",
+            "version": "0.1.1",
+            "entries": sorted(entries),
+        },
+        getattr(request, "param", 0),
     )
     key = Ed25519PrivateKey.generate()
     monkeypatch.setattr(
@@ -83,6 +89,7 @@ def signed_candidate(tmp_path, monkeypatch):
     return candidate, output, manifest, data, signature, key
 
 
+@pytest.mark.parametrize("signed_candidate", [0, 344347], indirect=True)
 def test_signed_complete_bundle_and_exact_bytes(signed_candidate, tmp_path):
     candidate, output, manifest, data, signature, _ = signed_candidate
     assert verify_manifest(data, signature, "0.1.0") == manifest
@@ -100,6 +107,29 @@ def test_signed_complete_bundle_and_exact_bytes(signed_candidate, tmp_path):
     for changed in (data + b" ", data[:-1] + b"x", b"{}"):
         with pytest.raises(UpdateError, match="VERIFICATION_FAILED"):
             verify_manifest(changed, signature, "0.1.0")
+
+
+def test_release_tool_rejects_marker_above_four_mebibytes(signed_candidate, tmp_path):
+    candidate, _, _, _, _, key = signed_candidate
+    marker = candidate / "installation.json"
+    _write_marker(marker, json.loads(marker.read_bytes()), 4 * 1024 * 1024 + 1)
+    with pytest.raises(UpdateError, match="INVALID_RELEASE"):
+        create_bundle(candidate, key, tmp_path / "oversized-release")
+
+
+@pytest.mark.parametrize("marker_bytes", [0, 344347, 4 * 1024 * 1024, 4 * 1024 * 1024 + 1])
+def test_installed_marker_byte_limit(tmp_path, monkeypatch, marker_bytes):
+    _write_marker(
+        tmp_path / "installation.json",
+        {"schema": 1, "owner": "corinthos-core", "state": "installed", "version": "0.1.0"},
+        marker_bytes,
+    )
+    monkeypatch.setattr(updater, "installation_root", lambda: tmp_path)
+    if marker_bytes > 4 * 1024 * 1024:
+        with pytest.raises(UpdateError, match="INVALID_RELEASE"):
+            updater._installed()
+    else:
+        assert updater._installed() == tmp_path
 
 
 def test_unavailable_ed25519_provider_rejects_as_verification_failure(
@@ -524,6 +554,88 @@ def test_fixed_system_powershell_may_be_hardlinked_but_owned_helpers_may_not(
         plain_path(root / "helper/update.ps1", file=True)
 
 
+@pytest.mark.parametrize(
+    "recover,marker_bytes", [(False, 0), (True, 0), (True, 344347), (True, 4 * 1024 * 1024 + 1)]
+)
+def test_machine_finish_uses_installed_helper_instead_of_mutable_staging(
+    service, tmp_path, monkeypatch, recover, marker_bytes
+):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "programs"))
+    install = tmp_path / "programs/Corinthos/engine"
+    monkeypatch.setattr(updater, "_installed", lambda: install)
+    source = install.parent / ".Corinthos-previous" if recover else install
+    helper = source / "platform/windows/update.ps1"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("Trusted installed helper")
+    (source / "runtime").mkdir()
+    (source / "runtime/python.exe").write_bytes(b"Trusted installed host")
+    monkeypatch.setattr(updater, "installation_scope", lambda _root: "Machine")
+    monkeypatch.setattr(updater, "administrator", lambda: True)
+    identity = updater.update_check()["operation_id"]
+    updater.set_phase(identity, "READY")
+    if recover:
+        _write_marker(
+            source / "installation.json",
+            {"schema": 1, "owner": "corinthos-core", "state": "installed", "version": "0.1.0"},
+            marker_bytes,
+        )
+
+        def missing_install():
+            raise UpdateError("NOT_INSTALLED")
+
+        monkeypatch.setattr(updater, "_installed", missing_install)
+    root = updater._op_root(identity)
+    staged = root / "helper/update.ps1"
+    staged.parent.mkdir()
+    staged.write_text("Untrusted replacement must never execute elevated")
+    powershell = tmp_path / "Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    powershell.parent.mkdir(parents=True)
+    powershell.write_bytes(b"Fixed system binary")
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
+    monkeypatch.setattr(updater.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    launches = []
+    monkeypatch.setattr(
+        updater.subprocess,
+        "Popen",
+        lambda command, **options: launches.append((command, options)) or SimpleNamespace(pid=123),
+    )
+    if marker_bytes > 4 * 1024 * 1024:
+        with pytest.raises(UpdateError, match="INVALID_RELEASE"):
+            updater.update_finish(identity)
+        assert launches == []
+        return
+    result = updater.update_finish(identity)
+    assert result["phase"] == "WAITING_FOR_EXIT" and result["error"] is None
+    assert launches[0][0][launches[0][0].index("-File") + 1] == str(helper)
+    assert launches[0][1]["cwd"] == install.parent
+
+
+def test_verifier_binds_protected_snapshot_instead_of_mutable_user_payload(
+    service, signed_candidate, tmp_path
+):
+    import shutil
+
+    candidate, _, _, data, signature, _ = signed_candidate
+    identity = updater.update_check()["operation_id"]
+    updater._change(identity, lambda record: record.update(candidate_version="0.1.1"))
+    protected = tmp_path / "administrator-owned-snapshot"
+    protected.mkdir()
+    (protected / "manifest.json").write_bytes(data)
+    (protected / "manifest.sig").write_bytes(signature)
+    shutil.copytree(candidate, protected / "candidate")
+    mutable = updater._op_root(identity) / "candidate"
+    shutil.copytree(candidate, mutable)
+    (mutable / "runtime/python.exe").write_bytes(b"Tampered after staging")
+    assert (
+        updater.helper_plan(identity, verify=True, root=protected)["candidate_version"] == "0.1.1"
+    )
+    (protected / "candidate/runtime/python.exe").write_bytes(b"Unverified snapshot")
+    with pytest.raises(UpdateError, match="VERIFICATION_FAILED"):
+        updater.helper_plan(identity, verify=True, root=protected)
+
+
 def test_cli_uses_the_same_shared_operation_and_status(service, capsys):
     assert cli.main(["update", "check"]) == 0
     checked = json.loads(capsys.readouterr().out)
@@ -537,7 +649,10 @@ def test_cli_uses_the_same_shared_operation_and_status(service, capsys):
 @pytest.mark.skipif(
     os.name != "nt", reason="Windows installation admission uses CreateFile sharing"
 )
-def test_installed_client_handle_excludes_replacement_and_new_clients(tmp_path, monkeypatch):
+@pytest.mark.parametrize("marker_bytes", [0, 344347, 4 * 1024 * 1024 + 1])
+def test_installed_client_handle_excludes_replacement_and_new_clients(
+    tmp_path, monkeypatch, marker_bytes
+):
     import ctypes
     from ctypes import wintypes
 
@@ -545,10 +660,10 @@ def test_installed_client_handle_excludes_replacement_and_new_clients(tmp_path, 
 
     root = tmp_path / "Programs/Corinthos"
     root.mkdir(parents=True)
-    (root / "installation.json").write_text(
-        json.dumps(
-            {"owner": "corinthos-core", "schema": 1, "state": "installed", "version": "0.1.0"}
-        )
+    _write_marker(
+        root / "installation.json",
+        {"owner": "corinthos-core", "schema": 1, "state": "installed", "version": "0.1.0"},
+        marker_bytes,
     )
     monkeypatch.setattr(runtime_gate, "installation_root", lambda: root)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -564,6 +679,14 @@ def test_installed_client_handle_excludes_replacement_and_new_clients(tmp_path, 
     kernel.CreateFileW.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     path = str(root.parent / ".Corinthos-runtime.lock")
+    if marker_bytes > 4 * 1024 * 1024:
+        with pytest.raises(RuntimeError, match="marker is invalid"):
+            with runtime_gate.client_runtime():
+                pytest.fail("A client accepted an oversized installation marker")
+        handle = kernel.CreateFileW(path, 0xC0000000, 0, None, 4, 0x80, None)
+        assert handle != wintypes.HANDLE(-1).value
+        kernel.CloseHandle(handle)
+        return
     with runtime_gate.client_runtime(), runtime_gate.client_runtime():
         assert (
             kernel.CreateFileW(path, 0xC0000000, 0, None, 4, 0x80, None)

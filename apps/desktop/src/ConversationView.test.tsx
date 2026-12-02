@@ -55,6 +55,22 @@ it("shows the provided welcome and an accessible usable composer with caller con
   expect(host.querySelector("textarea")!.value).toBe("");
 });
 
+it("keeps compact chat docked with a collapsible transcript and expands after sending", async () => {
+  const { host, onSend } = await render({compact:true,messages:[{role:"assistant",text:"Retained project answer"}]});
+  const toggle=Array.from(host.querySelectorAll("button")).find(node=>node.textContent==="Show conversation")!;
+  const transcript=host.querySelector<HTMLElement>(`#${CSS.escape(toggle.getAttribute("aria-controls")!)}`)!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(transcript.hidden).toBe(true);
+  await act(async()=>toggle.click());
+  expect(transcript.hidden).toBe(false);
+  expect(host.textContent).toContain("Retained project answer");
+  await act(async()=>toggle.click());
+  await input(host,"New message");
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(onSend).toHaveBeenCalledExactlyOnceWith("New message");
+  expect(transcript.hidden).toBe(false);
+});
+
 it("sends with Enter while preserving Shift+Enter and IME composition", async () => {
   const { host, onSend } = await render();
   const textarea = await input(host, "A message\nwith a second line");

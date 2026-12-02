@@ -60,7 +60,10 @@ def _lines(text):
 
 
 def _supporting(root, budget):
-    directory = root / "context_agents"
+    from corinthos.projects import is_managed
+
+    managed = is_managed(root)
+    directory = root / ("agents/work" if managed else "context_agents")
     plain_path(directory)
     candidates = []
     omitted = False
@@ -142,6 +145,26 @@ def supporting_context(root):
 
 def project_context(root):
     root = _root(root)
+    from corinthos.projects import CONTEXT_FILES, is_managed, read_project
+    from corinthos.skills import list_skills
+
+    if is_managed(root):
+        project = read_project(root)
+        names = ["AGENTS.md", "CLAUDE.md"] + ["context/" + name for name in CONTEXT_FILES]
+        sections = [
+            "For conversation work, use repo/ inside the supplied isolated workspace for all source commands. The canonical repository path below is identity/reference only; do not write or push to it directly. Managed context and instructions are supplied explicitly; preserve repository instructions.",
+            "Canonical repository identity: " + (project.get("repository") or "[not registered]"),
+        ]
+        for name in names:
+            content = _read(root / name)
+            sections.append(f"## {name}\n{content or '[empty]'}")
+        sections.append(
+            "## Engine skills\n" + "\n".join(item["name"] for item in list_skills(root))
+        )
+        result = "\n\n".join(sections)
+        if len(result.encode("utf-8")) > _CONTEXT_LIMIT:
+            raise IntegrityError("Compact project context before requesting guidance.")
+        return result
     sections = [
         "Read this project's README, context and relevant context_agents before "
         "project guidance/work. Use its local skills; do not substitute another project."
@@ -189,7 +212,18 @@ def _group_id(value):
 
 
 def pending_groups(root):
-    text = _read(_root(root) / "task/implementation-groups.md")
+    root = _root(root)
+    from corinthos.projects import is_managed
+
+    if is_managed(root):
+        from corinthos.engine.store import EngineStore
+
+        return [
+            row
+            for row in EngineStore(root).list("group")
+            if row["status"] not in {"integrated", "completed"}
+        ]
+    text = _read(root / "task/implementation-groups.md")
     if not text or not text.strip():
         return []
     lines = list(_lines(text))
@@ -306,22 +340,63 @@ def _ideas(text):
     return items
 
 
-def summary(root, kind):
+def summary(root, kind, cursor=0):
     root = _root(root)
+    if type(cursor) is not int or not 0 <= cursor <= 1_000_000:
+        raise IntegrityError("Supply a nonnegative bounded summary cursor.")
+    from corinthos.projects import is_managed
+
+    managed = is_managed(root)
     if kind == "tasks":
-        items = [
-            f"Group {row['group']} — {row['status']}: {row['objective']}".rstrip(": ")
-            for row in pending_groups(root)
-        ]
+        if managed:
+            from corinthos.engine.store import EngineStore
+
+            rows = [
+                {"id": row["id"], "title": row["title"], "status": row["status"]}
+                for row in EngineStore(root).list("group")
+            ]
+        else:
+            rows = [
+                {"id": str(row["group"]), "title": row["objective"], "status": row["status"]}
+                for row in pending_groups(root)
+            ]
     elif kind == "ideas":
-        text = _read(root / "context/DECISIONS.md")
-        items = _ideas(text) if text else []
+        rows = []
+        if managed:
+            from corinthos.engine.store import EngineStore
+
+            rows = [
+                row["title"] + (": " + row["description"] if row["description"] else "")
+                for row in EngineStore(root).list("decision")
+            ]
+        if not rows:
+            text = _read(root / "context/DECISIONS.md")
+            rows = _ideas(text) if text else []
     else:
         raise IntegrityError("Select ideas or tasks for this project summary.")
-    selected = [_clip(item, 600) for item in items[:12]]
-    result = {"kind": kind, "empty": not items, "items": selected}
-    while len(json.dumps(result).encode("utf-8")) > 7900:
-        selected.pop()
-    if len(selected) < len(items):
-        selected.append("Additional content omitted; open the local Markdown for full details.")
+    result = {"kind": kind, "empty": not rows, "items": [], "next_cursor": None, "truncated": False}
+    if kind == "tasks":
+        result["groups"] = []
+    taken = 0
+    for row in rows[cursor : cursor + 100]:
+        original = f"{row['title']} - {row['status']}" if kind == "tasks" else row
+        item = _clip(original, 600)
+        result["truncated"] |= item != original
+        result["items"].append(item)
+        eligible = kind == "tasks" and row["status"] not in {
+            "integrated",
+            "completed",
+            "Implemented",
+        }
+        if eligible:
+            result["groups"].append({**row, "title": _clip(row["title"], 600)})
+        if len(json.dumps(result).encode("utf-8")) > 7400:
+            result["items"].pop()
+            if eligible:
+                result["groups"].pop()
+            break
+        taken += 1
+    if cursor + taken < len(rows):
+        result["next_cursor"] = cursor + taken
+        result["truncated"] = True
     return result

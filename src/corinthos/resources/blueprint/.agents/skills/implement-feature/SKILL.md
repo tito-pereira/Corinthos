@@ -1,15 +1,27 @@
 ---
 name: implement-feature
-description: Implement the technical software features, described in "task/task_?/task-description.md" and "task/task_?/task-improvement.md", into the corresponding project.
+description: Implement the bound Corinthos task attempt using explicit core tooling.
+Model Potency: High
 ---
 
 # Implement Feature
 
+## Required Actions
+
+1. Run `corinthos engine context --root PROJECT --stage implement-feature --task TASK_ID`, adding `--attempt ATTEMPT_ID` when supplied. Project-scoped operations may also receive `--group GROUP_ID` or `--task TASK_ID`. Replace placeholders with the bound identifiers.
+2. Require successful `ponytail.load` in full mode, `graph.ensure` and `graph.query` receipts. Read the actual loaded instruction body and source-linked graph context.
+3. If the engine already supplied this context, verify its current request, project/worktree, task/attempt and source-generation binding instead of launching duplicate actions. Written slash syntax or another worker's receipt is not current activation evidence.
+4. Report missing, failed or stale required actions before proceeding. Python owns refresh, retry and any documented not-applicable outcome.
+
 ## Workflow
-1. You will receive a number from your caller skill agent. You will operate in "task/task_?/", with "?" being the number you received.
-2. If "task/task_?/task-improvement.md" is not empty, consider the checked implementations of "task/task_?/task-improvement.md" as already done and to be used for reference, and implement only unchecked corrections. If none remain, report "No pending corrections.".
-3. If "task/task_?/task-improvement.md" is empty, read the technical implementation description given in "task/task_?/task-description.md".
-4. Pre-organize the technical implementation with the most efficient plan.
-5. Implement it.
-6. Run the smallest relevant checks. Repeat only when subsequent changes invalidate their results.
-7. Report everything you do into "task/task_?/implement-report.md". Put the latest changes and verification results under "## Current status". Preserve previous runs under "## History".
+
+1. Read the stable task goal, acceptance criteria, current attempt instructions, prior implementation/review evidence and relevant project guidance.
+2. Work only in the bound worktree and authorized paths. Reuse existing patterns and implement the smallest complete change, including affected callers, tests and configuration.
+3. Use the core graph adapter for focused `graph.path` or `graph.explain` follow-ups when needed. Run the smallest relevant checks; repeat evidence only after invalidating changes or a concrete unresolved concern.
+4. Report changes, checks actually run, limitations and blockers in `report`. Preserve validation and required verification. Implementation success is phase completion, not independent review, task acceptance or integration.
+
+## Response and Manual Use
+
+Return one JSON object with `status` (success, changes-needed or blocked) and Markdown prose in `report`. Use the additional fields requested by the supplied schema; do not put prose outside the JSON object. Report usage only when actually available from the provider.
+
+For manual use, save the response as RESPONSE.json and run `corinthos engine result --root PROJECT --request REQUEST_ID --file RESPONSE.json`, using the request ID returned by context. Python validates and persists the result in SQLite. Regenerate readable attempt histories with `corinthos engine export --root PROJECT --task TASK_ID`; editing an export does not change the stored record.

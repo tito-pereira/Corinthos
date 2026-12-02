@@ -39,7 +39,9 @@ def test_group_table_uses_records_not_prose_or_fenced_examples(project):
         "| Group | Status | Objective |\n| --- | --- | --- |\n| 1 | Implemented | Done |",
         encoding="utf-8",
     )
-    assert summary(project, "tasks") == {"kind": "tasks", "empty": True, "items": []}
+    result = summary(project, "tasks")
+    assert result["kind"] == "tasks" and result["empty"] and result["items"] == []
+    assert result["groups"] == [] and result["next_cursor"] is None
 
 
 def test_headed_status_checkboxes_ignore_completed_feature_checkboxes(project):
@@ -71,7 +73,8 @@ def test_malformed_group_records_are_errors_not_empty_or_dispatchable(project, t
 
 def test_ideas_are_fresh_empty_completed_or_requested_without_writes(project):
     path = project / "context/DECISIONS.md"
-    assert summary(project, "ideas") == {"kind": "ideas", "empty": True, "items": []}
+    result = summary(project, "ideas")
+    assert result["kind"] == "ideas" and result["empty"] and result["items"] == []
     path.unlink()
     assert summary(project, "ideas")["empty"]
     path.write_text("# Ideas\n\nNo pending ideas.\n", encoding="utf-8")
@@ -165,6 +168,6 @@ def test_summary_wire_size_is_bounded_for_unicode(project):
     result = summary(project, "tasks")
     assert not result["empty"]
     assert len(json.dumps(result).encode("utf-8")) <= 8192
-    assert "omitted" in result["items"][-1]
+    assert result["truncated"]
     with pytest.raises(IntegrityError):
         summary(project, "unknown")

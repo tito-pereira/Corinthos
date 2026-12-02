@@ -7,9 +7,12 @@ const WORKSPACE_METHODS: &[&str] = &[
     "projects.list", "providers.status", "provider.configure", "skill.list", "skill.show",
     "skill.run", "run.get", "run.list", "run.cancel", "run.integrate", "run.discard",
     "continuity.show", "continuity.save", "cleanup", "update.check", "update.start", "update.status",
-    "gui.projects", "gui.create", "gui.open", "gui.import", "gui.operation.get", "gui.operation.cancel",
+    "gui.projects", "gui.atlas", "gui.create", "gui.open", "gui.import", "gui.operation.get", "gui.operation.cancel",
     "gui.conversation.open", "gui.conversation.get", "gui.conversation.send", "gui.conversation.output",
     "gui.summary", "gui.execute", "gui.run.action", "gui.run.get", "gui.runs", "gui.provider.configure",
+    "engine.status", "engine.report",
+    "gui.providers.get", "gui.provider.connect", "gui.provider.refresh",
+    "gui.provider.disconnect", "gui.provider.models.set",
 ];
 
 pub fn validate(method: &str, params: &Value) -> Result<(), &'static str> {
@@ -30,7 +33,8 @@ pub fn validate(method: &str, params: &Value) -> Result<(), &'static str> {
         }
     }
     let needs_root = method.starts_with("project.") || method.starts_with("skill.")
-        || method.starts_with("run.") || method.starts_with("continuity.") || method == "cleanup";
+        || method.starts_with("run.") || method.starts_with("continuity.")
+        || method.starts_with("engine.") || method == "cleanup";
     if (needs_root && !params.get("root").is_some_and(Value::is_string))
         || params.get("root").is_some_and(|root| !root.as_str().is_some_and(valid_root))
     {
@@ -73,12 +77,35 @@ mod tests {
             assert!(validate(method, &json!({"root": root})).is_err(), "{method}");
         }
         assert!(validate("providers.status", &json!({})).is_ok());
-        for method in ["gui.projects", "gui.create", "gui.conversation.send", "gui.run.action", "gui.summary", "gui.execute"] {
+        for method in ["gui.projects", "gui.atlas", "gui.create", "gui.conversation.send", "gui.run.action", "gui.summary", "gui.execute"] {
             assert!(validate(method, &json!({})).is_ok(), "{method}");
         }
         assert!(validate("skill.list", &json!([])).is_err());
         assert!(validate("system.diagnostics", &json!({})).is_ok());
         assert!(validate("system.diagnostics", &json!({"extra": true})).is_err());
+    }
+
+    #[test]
+    fn core_reports_require_a_local_root_and_do_not_admit_engine_execution() {
+        let root = if cfg!(windows) { "C:/project" } else { "/project" };
+        assert!(validate("engine.status", &json!({"root": root})).is_ok());
+        assert!(validate("engine.report", &json!({"root": root, "run_id": "run", "budget": 5000})).is_ok());
+        for method in ["engine.status", "engine.report"] {
+            assert!(validate(method, &json!({})).is_err(), "{method}");
+            assert!(validate(method, &json!({"root": "relative"})).is_err(), "{method}");
+        }
+        for method in ["engine.run", "engine.cancel", "engine.init", "engine.unknown"] {
+            assert!(validate(method, &json!({"root": root})).is_err(), "{method}");
+        }
+    }
+
+    #[test]
+    fn provider_definitions_operations_are_available_without_a_project_root() {
+        for method in ["gui.providers.get", "gui.provider.connect", "gui.provider.refresh",
+            "gui.provider.disconnect", "gui.provider.models.set"] {
+            assert!(validate(method, &json!({})).is_ok(), "{method}");
+            assert!(validate(method, &json!([])).is_err(), "{method}");
+        }
     }
 
     #[test]
@@ -142,6 +169,7 @@ mod tests {
                 "allow-workspace-request",
                 "allow-restart-backend",
                 "allow-select-project-directory",
+                "allow-select-provider-executable",
                 "allow-finish-update",
                 "core:event:allow-listen",
                 "core:event:allow-unlisten",

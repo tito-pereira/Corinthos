@@ -1,15 +1,16 @@
 ---
 name: create-project
-description: Creates the current project's folder structure and context files.
+description: Create or ensure a managed Corinthos project through shared Python provisioning.
+Model Potency:
 ---
 
 # Create Project
 
-## Workflow
-1. Create a "repo" folder (if it doesn't exist already).
-2. Create a "context_agents" folder (if it doesn't exist already).
-3. Create a "context" folder (if it doesn't exist already).
-4. Inside the "context" folder, create "PROJECT.md", "DECISIONS.md", "ARCHITECTURE.md" and "CURRENT_STATE.md" (if they don't exist already).
-5. Create a "task_agents" folder (if it doesn't exist already).
-6. Create a "task" folder (if it doesn't exist already).
-7. Inside the "task" folder, create "implementation-groups.md" (if it doesn't exist already).
+## Python Operation
+
+This entrypoint requires no independent model invocation; leave its potency blank.
+
+1. Run `corinthos project create --name NAME --description TEXT`, optionally adding `--repository PATH` and `--home PATH`.
+2. Python creates or updates the managed project layout and registration, preserving identity and existing authored context. The source repository remains at the selected external location.
+3. The fixed context set is PROJECT.md, DECISIONS.md, ARCHITECTURE.md, CURRENT_STATE.md and ANALYSIS.md. Testing definitions belong in testing/; remaining runtime artifacts belong under agents/.
+4. Never modify the installed engine, copy/move the repository, recreate Markdown planning databases or reset existing records. Return the actual Python result and any required input/error.

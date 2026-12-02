@@ -53,6 +53,27 @@ for line in sys.stdin:
         break
 "#;
 
+const PAID_BACKEND: &str = r#"
+import runpy, sys
+from corinthos.provider_discovery import discover
+from corinthos.provider_settings import ProviderSettings
+
+settings = ProviderSettings()
+native = discover("codex", sys.executable)
+generation = settings.select("codex", native["entrypoint"], native["identity"])["generation"]
+assert settings.observe("codex", generation, {
+    "authenticated": True,
+    "eligible": True,
+    "plan": "test-paid",
+    "account_id": "native-test-account",
+    "models": [],
+    # Project-only tests must never dispatch this pretend provider executable.
+    "ordinary_usage_allowed": False,
+    "usage": [],
+})
+runpy.run_module("corinthos.application.sidecar", run_name="__main__")
+"#;
+
 fn no_events() -> EventSink {
     Arc::new(|_| {})
 }
@@ -214,6 +235,36 @@ fn protocol_errors_do_not_forward_private_details() {
 }
 
 #[test]
+fn first_run_has_no_provider_preference_and_rejects_project_initialization() {
+    let directory = env::temp_dir().join(format!(
+        "corinthos-signed-out-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let project = directory.join("blocked project");
+    let mut command = python_command(&fixture_python(), &["-m", "corinthos.application.sidecar"]);
+    command.env("LOCALAPPDATA", directory.join("user"));
+    command.env("XDG_STATE_HOME", directory.join("user"));
+    let (mut child, _) = Sidecar::launch(command, no_events(), HANDSHAKE_TIMEOUT, &CORE_METHODS).unwrap();
+    let settings = child.request("gui.providers.get", json!({})).unwrap();
+    assert_eq!(settings["ok"], true);
+    assert!(settings["value"]["preferred_provider"].is_null());
+    assert!(settings["value"]["selected_provider"].is_null());
+    assert_eq!(settings["value"]["account"]["state"], "signed_out");
+    assert_eq!(settings["value"]["project_access"], false);
+    assert_eq!(
+        child.request("project.init", json!({"root": project})),
+        Err("The Corinthos sidecar rejected the request."),
+    );
+    let opened = child.request("gui.open", json!({"path": project})).unwrap();
+    assert_eq!(opened["ok"], false);
+    assert!(opened["error"].as_str().unwrap().starts_with("Provider verification required:"));
+    assert!(!project.exists());
+    child.shutdown().unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn initialization_uses_the_real_backend_and_preserves_retry_identity() {
     let directory = env::temp_dir().join(format!(
         "corinthos-initialization-{}-{}", std::process::id(),
@@ -221,13 +272,18 @@ fn initialization_uses_the_real_backend_and_preserves_retry_identity() {
     ));
     std::fs::create_dir(&directory).unwrap();
     let project = directory.join("new project");
-    let mut command = python_command(&fixture_python(), &["-m", "corinthos.application.sidecar"]);
+    let mut command = python_command(&fixture_python(), &["-c", PAID_BACKEND]);
     command.env("LOCALAPPDATA", directory.join("user"));
     command.env("XDG_STATE_HOME", directory.join("user"));
     let (mut child, handshake) = Sidecar::launch(command, no_events(), HANDSHAKE_TIMEOUT, &CORE_METHODS).unwrap();
     assert!(handshake.supports("project.init"));
     assert!(handshake.supports("gui.projects"));
     assert!(handshake.supports("gui.conversation.send"));
+    let settings = child.request("gui.providers.get", json!({})).unwrap();
+    assert_eq!(settings["ok"], true);
+    assert_eq!(settings["value"]["account"]["state"], "paid");
+    assert_eq!(settings["value"]["project_access"], true);
+    assert_eq!(settings["value"]["execution_allowed"], false);
     let first = child.request("project.init", json!({"root": project})).unwrap();
     assert_eq!(first["workspace_format"], 1);
     assert!(first["project_id"].is_string());
@@ -241,7 +297,7 @@ fn initialization_uses_the_real_backend_and_preserves_retry_identity() {
     assert_eq!(std::fs::read_to_string(instructions).unwrap(), "Custom instructions\n");
     assert!(project.join("context_agents/corinthos/state.json").is_file());
     assert!(!project.join(".corinthos").exists());
-    assert_eq!(child.request("skill.list", json!({"root": project})).unwrap()["skills"].as_array().unwrap().len(), 17);
+    assert_eq!(child.request("skill.list", json!({"root": project})).unwrap()["skills"].as_array().unwrap().len(), 21);
     assert_eq!(child.request("projects.list", json!({})).unwrap()["projects"].as_array().unwrap().len(), 1);
     assert_eq!(child.request("project.open", json!({"root": project})).unwrap(), first);
     child.shutdown().unwrap();

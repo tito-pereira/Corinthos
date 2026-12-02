@@ -5,6 +5,7 @@ import argparse
 import subprocess
 import threading
 import time
+from concurrent.futures import CancelledError
 
 from corinthos.filesystem import read_json
 from corinthos.process_control import start_process
@@ -28,6 +29,40 @@ def execute(root, run_id):
                 return
             request = read_json(target / "request.json")
             prompt = (target / "prompt.txt").read_bytes()
+            from corinthos import provider_service
+
+            provider_service.ensure_dispatch(
+                binding=request.get("provider_binding"),
+                cancelled=lambda: (target / "cancel.json").exists(),
+                owner_fd=owner.fileno(),
+            )
+            if request.get("native") is not None:
+                from corinthos.filesystem import atomic_json
+                from corinthos.native_provider import NativeProvider
+
+                _change(root, run_id, status="RUNNING")
+                result = NativeProvider.from_capture(
+                    request["native"], timeout=request["timeout"]
+                ).text(
+                    prompt.decode("utf-8"),
+                    run["workspace"],
+                    cancelled=lambda: (target / "cancel.json").exists(),
+                    owner_fd=owner.fileno(),
+                )
+                raw = result["text"].encode("utf-8")
+                if len(raw) > 1024 * 1024:
+                    raise ValueError("Provider output exceeds its supported limit.")
+                (target / "output.txt").write_bytes(raw)
+                atomic_json(
+                    target / "native-result.json",
+                    {
+                        "model": result.get("model"),
+                        "usage": result.get("usage"),
+                        "requested": request["native"],
+                    },
+                )
+                status = "SUCCEEDED"
+                return
             managed = start_process(
                 request["command"],
                 owner_fd=owner.fileno(),
@@ -80,7 +115,10 @@ def execute(root, run_id):
             if exceeded.is_set():
                 status, error = "FAILED", "Provider exceeded its output limit."
         except Exception as failure:
-            status, error = "FAILED", str(failure)[:2048]
+            status, error = (
+                "CANCELLED" if isinstance(failure, CancelledError) else "FAILED",
+                str(failure)[:2048],
+            )
         finally:
             if managed is not None:
                 cleaned = managed.finish()

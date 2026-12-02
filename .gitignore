@@ -5,6 +5,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.test-tmp*/
+.test-temp*/
 .coverage
 htmlcov/
 build/

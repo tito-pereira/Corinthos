@@ -1,15 +1,19 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { bridge, type BackendSnapshot, type Conversation, type GuiOperation, type ProjectRef, type ProviderStatus, type RunStatus } from "./bridge";
+import { bridge, type BackendSnapshot, type Conversation, type GuiOperation, type ProjectRef, type ProjectSummary, type ProviderSettingsSnapshot, type ModelTier, type RunStatus } from "./bridge";
 import { ConversationView } from "./ConversationView";
 import { ProductUpdate } from "./ProductUpdate";
-import reference from "./assets/branding/corinthos-reference.png";
+import { Definitions } from "./Definitions";
+import { AtlasCanvas } from "./AtlasCanvas";
+import { ATLAS_CAPACITY, type AtlasProject } from "./atlasModel";
+import reference from "./assets/atlas/wordmark.png";
 
 const active = (status?: string) => status === "STARTING" || status === "RUNNING";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-type ModalState = null | "create" | "provider" | "update" | "ideas" | "tasks" | "discard";
-type Recent = ProjectRef & { available: boolean };
+type ModalState = null | "slot" | "create" | "import" | "execute" | "update" | "ideas" | "tasks" | "discard";
+type Recent = AtlasProject;
 type RunTarget = { project: ProjectRef; run_id: string };
+type ProjectOperationOrigin = {scope: string; modal: ModalState; generation: number};
 
 function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
   const panel = useRef<HTMLElement>(null);
@@ -40,12 +44,22 @@ function Modal({ title, children, onClose }: { title: string; children: ReactNod
 export function App() {
   const [backend, setBackend] = useState<BackendSnapshot | null>(null);
   const [project, setProject] = useState<ProjectRef | null>(null);
-  const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [providerSettings, setProviderSettings] = useState<ProviderSettingsSnapshot | null>(null);
+  const [showDefinitions, setShowDefinitions] = useState(false);
+  const [providerOperationId,setProviderOperationId] = useState("");
+  const [providerRequesting,setProviderRequesting] = useState(false);
+  const [modelSaving,setModelSaving] = useState(false);
+  const [clock,setClock] = useState(Date.now()/1000);
+  const providerRequest = useRef(0);
+  const providerStarting = useRef(false);
+  const providerOrigins = useRef<Record<string,number>>({});
+  const accessState = useRef<{settings:ProviderSettingsSnapshot|null;provider:string;checking:boolean}>({settings:null,provider:"",checking:false});
   const [provider, setProvider] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
   const [base, setBase] = useState("");
+  const [selectedSlot, setSelectedSlot] = useState<number>();
   const [showRecent, setShowRecent] = useState(false);
-  const [modal, setModal] = useState<ModalState>(null);
+  const [modal, setModalState] = useState<ModalState>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [picking, setPicking] = useState(false);
@@ -55,25 +69,124 @@ export function App() {
   const [runStatuses, setRunStatuses] = useState<Record<string, RunStatus & {discarded?: boolean}>>({});
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [repository, setRepository] = useState("");
+  const [importPath, setImportPath] = useState("");
+  const [importDescription, setImportDescription] = useState("");
+  const [importRecovery, setImportRecovery] = useState<{project: ProjectRef; error: string} | null>(null);
   const [creationId, setCreationId] = useState("");
-  const [providerName, setProviderName] = useState("local");
-  const [command, setCommand] = useState("");
-  const [providerReturn, setProviderReturn] = useState<ModalState>(null);
-  const [summary, setSummary] = useState<{empty: boolean; items: string[]} | null>(null);
+  const [summary, setSummary] = useState<ProjectSummary | null>(null);
   const [summaryProject, setSummaryProject] = useState("");
+  const [summaryOrigin, setSummaryOrigin] = useState<{project: ProjectRef; kind: "ideas" | "tasks"} | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [executionProject, setExecutionProject] = useState<ProjectRef | null>(null);
+  const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
   const [discardTarget, setDiscardTarget] = useState<RunTarget | null>(null);
   const [discardSummary, setDiscardSummary] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const state = useRef({ conversations, operations, runStatuses, project, creationId, modal });
   state.current = { conversations, operations, runStatuses, project, creationId, modal };
   const scope = useRef("main");
+  const navigationGeneration = useRef(0);
   const modalGeneration = useRef(0);
   const polling = useRef(false);
   const mounted = useRef(true);
   const streams = useRef<Record<string, { cursor: number; text: string; complete: boolean }>>({});
   const retiredRuns = useRef(new Set<string>());
+  const projectOperationOrigins = useRef<Record<string, ProjectOperationOrigin>>({});
   const ready = backend?.connection === "ready";
 
+  function hasProjectAccess() {
+    const value=accessState.current;
+    return Boolean(value.settings?.project_access && value.provider===value.settings.selected_provider && !value.checking && (value.settings.account.expires_at===null || Date.now()/1000<value.settings.account.expires_at));
+  }
+  const projectAccess=ready && hasProjectAccess();
+  const executionAllowed=projectAccess && Boolean(providerSettings?.execution_allowed);
+  const providerOperation=operations[providerOperationId];
+  const providerPending=providerRequesting || active(providerOperation?.status);
+  function applyProviderSettings(value:ProviderSettingsSnapshot|null,adopt?:"selected_provider"|"preferred_provider") {
+    accessState.current.settings=value;
+    setProviderSettings(value);
+    if(adopt && value){const selected=value[adopt]||"";accessState.current.provider=selected;setProvider(selected);}
+  }
+  function chooseProvider(value:string) {
+    navigationGeneration.current++;
+    providerRequest.current++;
+    accessState.current.provider=value;
+    accessState.current.checking=false;
+    setProvider(value);setError("");setProviderOperationId("");
+    if(providerOperation && active(providerOperation.status)) void cancelProviderOperation(providerOperation.operation_id);
+  }
+  async function loadProviderSettings(request=providerRequest.current,adopt?:"selected_provider"|"preferred_provider") {
+    const value=await bridge.providerSettings();
+    if(!mounted.current || request!==providerRequest.current)return null;
+    applyProviderSettings(value,adopt);
+    return value;
+  }
+  async function trackProviderOperation(value:GuiOperation) {
+    rememberOperation(value);
+    if(active(value.status))return;
+    const request=providerOrigins.current[value.operation_id];
+    delete providerOrigins.current[value.operation_id];
+    if(request!==providerRequest.current)return;
+    accessState.current.checking=false;
+    setProviderRequesting(true);
+    try {
+      const settings=await loadProviderSettings(request,"selected_provider");
+      if(!mounted.current || request!==providerRequest.current)return;
+      if(value.status==="FAILED")setError(value.error || "Provider connection failed.");
+      if(settings?.project_access)await readRecents();
+    } catch(failure){if(request===providerRequest.current)applyProviderSettings(null);throw failure;}
+    finally {if(mounted.current && request===providerRequest.current)setProviderRequesting(false);}
+  }
+  async function cancelProviderOperation(identity:string) {
+    try {await trackProviderOperation(await bridge.cancelOperation(identity));}
+    catch(failure){if(mounted.current)setError(errorText(failure));}
+  }
+  async function startProvider(login:boolean,executable?:string,selected=accessState.current.provider) {
+    if(!selected || providerStarting.current)return;
+    const request=++providerRequest.current;
+    providerStarting.current=true;setProviderRequesting(true);accessState.current.checking=true;setError("");
+    try {
+      const op=await (login?bridge.providerConnect(selected,executable):bridge.providerRefresh(selected));
+      rememberOperation(op);
+      if(!mounted.current || request!==providerRequest.current){if(active(op.status))await cancelProviderOperation(op.operation_id);return;}
+      providerOrigins.current[op.operation_id]=request;
+      setProviderOperationId(op.operation_id);
+      if(!active(op.status))await trackProviderOperation(op);
+    } catch(failure){if(mounted.current && request===providerRequest.current){accessState.current.checking=false;applyProviderSettings(null);setError(errorText(failure));}}
+    finally {providerStarting.current=false;if(mounted.current)setProviderRequesting(false);}
+  }
+  async function disconnectProvider() {
+    const request=++providerRequest.current;setError("");
+    try {const value=await bridge.providerDisconnect();if(mounted.current && request===providerRequest.current){accessState.current.checking=false;applyProviderSettings(value);setProviderOperationId("");}}
+    catch(failure){if(request===providerRequest.current)setError(errorText(failure));}
+  }
+  async function pickProvider() {
+    const request=providerRequest.current;const selected=accessState.current.provider;
+    try {const path=await bridge.selectProviderExecutable();if(path!==null && request===providerRequest.current && mounted.current)await startProvider(true,path,selected);}
+    catch(failure){if(request===providerRequest.current)setError(errorText(failure));}
+  }
+  async function setModel(tier:ModelTier,model:string) {
+    if(modelSaving || !providerSettings)return;
+    const request=providerRequest.current;const selected=provider;
+    setModelSaving(true);setError("");
+    try {const value=await bridge.providerSetModel(selected,tier,model,null,providerSettings.generation);if(mounted.current && request===providerRequest.current)applyProviderSettings(value);}
+    catch(failure){if(request===providerRequest.current)setError(errorText(failure));}
+    finally {if(mounted.current)setModelSaving(false);}
+  }
+
+  function setModal(value: ModalState) {
+    modalGeneration.current++;
+    setSubmitting(false);
+    if (value !== "slot" && value !== "create" && value !== "import") setSelectedSlot(undefined);
+    setModalState(value);
+  }
+  function projectOperationOrigin(): ProjectOperationOrigin {
+    return {scope:scope.current,modal:state.current.modal,generation:modalGeneration.current};
+  }
+  function ownsProjectOrigin(origin: ProjectOperationOrigin) {
+    return scope.current === origin.scope && modalGeneration.current === origin.generation;
+  }
   function rememberOperation(value: GuiOperation) {
     setOperations(previous => ({ ...previous, [value.operation_id]: value }));
   }
@@ -86,10 +199,52 @@ export function App() {
     return value;
   }
   async function readRecents() {
-    const value = await bridge.projects();
+    const value = await bridge.atlas();
     if (mounted.current) { setRecent(value.projects); setBase(value.base); }
   }
+  async function finishProjectOperation(value: GuiOperation) {
+    setCreationId(previous => previous === value.operation_id ? "" : previous);
+    const origin = projectOperationOrigins.current[value.operation_id];
+    const ownsOrigin = Boolean(origin && ownsProjectOrigin(origin));
+    const ownsModal = Boolean(ownsOrigin && origin?.modal && state.current.modal === origin.modal);
+    if (ownsModal && (value.status === "SUCCEEDED" || value.status === "CANCELLED" || value.kind === "import")) setModal(null);
+    const completionGeneration = modalGeneration.current;
+    if (value.kind === "import" && value.status === "SUCCEEDED" && value.result?.discarded) {
+      const discarded = value.result.discarded;
+      setImportRecovery(previous => previous?.project.project_id === discarded ? null : previous);
+      setNotice(value.message || value.result.message || "Incomplete import discarded; repository and authored content preserved.");
+      await readRecents();
+      if (state.current.project?.project_id === discarded) await selectProject(null);
+    } else if (value.status === "SUCCEEDED" && value.project) {
+      if (ownsOrigin && value.kind === "create") {setName(""); setDescription(""); setRepository("");}
+      else if (ownsOrigin) {setImportPath(""); setImportDescription("");}
+      setImportRecovery(previous => previous?.project.project_id === value.project!.project_id ? null : previous);
+      setNotice(value.message || "Project ready.");
+      await readRecents();
+      if (ownsOrigin && origin?.scope === scope.current && completionGeneration === modalGeneration.current && (ownsModal || state.current.modal === null)) await selectProject(value.project);
+    } else if (value.kind === "import" && value.project) {
+      setImportRecovery({project: value.project, error: value.error || "Import incomplete."});
+      await readRecents();
+    } else if (value.status === "CANCELLED") { setNotice(value.error || "Cancelled."); }
+    else setError(value.error || "Project operation failed.");
+    delete projectOperationOrigins.current[value.operation_id];
+  }
+  async function trackProjectOperation(value: GuiOperation, origin: ProjectOperationOrigin) {
+    projectOperationOrigins.current[value.operation_id] = origin;
+    rememberOperation(value);
+    if (active(value.status) && origin.modal && !ownsProjectOrigin(origin)) {
+      try {
+        const cancelled = await bridge.cancelOperation(value.operation_id);
+        rememberOperation(cancelled);
+        if (!active(cancelled.status)) await finishProjectOperation(cancelled);
+      } catch (failure) { setNotice(`Project operation continues; cancellation failed: ${errorText(failure)}`); }
+    } else if (active(value.status)) setCreationId(value.operation_id);
+    else await finishProjectOperation(value);
+  }
   async function selectProject(selected: ProjectRef | null) {
+    navigationGeneration.current++;
+    if(selected && !hasProjectAccess()){setError(providerSettings?.account.reason || "Verify a paid provider account in Definitions.");return;}
+    setShowDefinitions(false);
     scope.current = selected?.project_id || "main";
     const requested = scope.current;
     setProject(selected); setShowRecent(false); setError(""); setCurrentConversation("");
@@ -107,37 +262,66 @@ export function App() {
       const retained = await bridge.runs(selected);
       for (const run of retained.runs) {
         const identity = "saved-" + run.run_id;
-        rememberOperation({operation_id: identity, kind: run.skill === "conversation" ? "conversation" : "execute", status: run.status, phase: "Retained run", project: selected, run: {run_id: run.run_id, project_id: selected.project_id}});
+        rememberOperation({operation_id: identity, kind: run.skill === "conversation" ? "conversation" : "execute", status: run.status, phase: "Retained run", project: selected, run: {run_id: run.run_id, project_id: selected.project_id, engine:run.engine}});
         setRunStatuses(previous => ({...previous, [selected.project_id + ":" + run.run_id]: run}));
       }
     }
   }
+  function openDefinitions() {
+    navigationGeneration.current++;
+    setShowDefinitions(true); setError("");
+  }
+  async function backFromDefinitions() {
+    navigationGeneration.current++;
+    setShowDefinitions(false);
+    if (!currentConversation) await selectProject(state.current.project);
+  }
   async function connect(restart = false) {
+    const navigation = navigationGeneration.current;
     setError("");
     try {
       const value = await (restart ? bridge.restart() : bridge.snapshot());
       if (!mounted.current) return;
       setBackend(value);
       if (value.connection === "ready") {
-        setProviders(value.providers.providers);
-        setProvider(previous => previous || value.providers.providers.find(item => item.available)?.provider || "");
-        try { await readRecents(); } catch (failure) { setError(errorText(failure)); }
-        await selectProject(state.current.project);
+        const request=++providerRequest.current;
+        const settings=await loadProviderSettings(request,"preferred_provider");
+        if(!settings)return;
+        if(settings?.operation_id){
+          const op=await bridge.operation(settings.operation_id);
+          if(!mounted.current || request!==providerRequest.current)return;
+          providerOrigins.current[op.operation_id]=request;
+          setProviderOperationId(op.operation_id);
+          accessState.current.provider=settings.selected_provider || settings.preferred_provider || "";
+          accessState.current.checking=active(op.status);
+          setProvider(accessState.current.provider);
+          await trackProviderOperation(op);
+        }
+        if(settings?.project_access && hasProjectAccess()){
+          try { await readRecents(); } catch (failure) { setError(errorText(failure)); }
+          if(mounted.current && request===providerRequest.current && navigation===navigationGeneration.current)await selectProject(state.current.project);
+        }else if(!state.current.project && request===providerRequest.current && navigation===navigationGeneration.current)await selectProject(null);
+        if(!settings?.operation_id && settings?.preferred_provider && (!settings.project_access || settings.account.expires_at!==null && settings.account.expires_at<=Date.now()/1000))void startProvider(false,undefined,settings.preferred_provider);
       } else setError(value.error || "The local backend is unavailable.");
     } catch (failure) { if (mounted.current) setError(errorText(failure)); }
   }
   useEffect(() => {
     mounted.current = true;
     void connect();
-    const subscription = bridge.onDisconnect(() => { setBackend(null); setError("The local backend disconnected. Reconnect to inspect running work."); });
+    const subscription = bridge.onDisconnect(() => { setBackend(null); applyProviderSettings(null); setError("The local backend disconnected. Reconnect to inspect running work."); });
     return () => { mounted.current = false; void subscription.then(stop => stop()); };
   }, []);
 
   useEffect(() => {
     if (!ready) return;
     const timer = setInterval(() => void poll(), 450);
-    return () => clearInterval(timer);
+    const freshness=setInterval(()=>setClock(Date.now()/1000),1000);
+    return () => {clearInterval(timer);clearInterval(freshness);};
   }, [ready]);
+
+  useEffect(()=>{
+    if(ready && provider && providerSettings?.selected_provider===provider && providerSettings.account.expires_at!==null && clock>=providerSettings.account.expires_at && ["paid","stale"].includes(providerSettings.account.state) && !providerPending)void startProvider(false);
+  },[ready,provider,providerSettings,clock,providerPending]);
 
   async function poll() {
     if (polling.current) return;
@@ -146,21 +330,14 @@ export function App() {
       for (const previous of Object.values(state.current.operations).filter(item => active(item.status) && !item.operation_id.startsWith("saved-"))) {
         const value = await bridge.operation(previous.operation_id);
         if (!mounted.current) return;
-        rememberOperation(value);
+        if(value.kind==="provider")await trackProviderOperation(value);
+        else rememberOperation(value);
         if (value.kind === "conversation") {
           const conversation = Object.values(state.current.conversations).find(item => item.messages.some(message => message.operation_id === value.operation_id));
           if (conversation) mergeConversation(await bridge.conversationGet(conversation.conversation_id));
         }
-        if (value.operation_id === state.current.creationId && !active(value.status)) {
-          setCreationId("");
-          if (value.status === "SUCCEEDED" && value.project) {
-            setModal(null); setName(""); setDescription(""); setNotice(value.message || "Project ready.");
-            await readRecents(); await selectProject(value.project);
-          } else if (value.status === "CANCELLED") { setModal(null); setNotice(value.error || "Cancelled."); }
-          else setError(value.error || "Project creation failed.");
-        } else if (value.kind === "import" && !active(value.status)) {
-          if (value.status === "SUCCEEDED" && value.project) { setNotice(value.message || "Project imported."); await readRecents(); await selectProject(value.project); }
-          else setError(value.error || "Import stopped.");
+        if ((value.kind === "create" || value.kind === "import") && !active(value.status)) {
+          await finishProjectOperation(value);
         }
         if (value.kind === "action" && !active(value.status)) {
           if (value.status === "FAILED") setError(value.error || "The original run could not be changed.");
@@ -215,138 +392,228 @@ export function App() {
   }
 
   async function pick(mode: "open" | "import") {
-    if (picking) return;
+    if (picking || !hasProjectAccess()) return;
+    const generation = modalGeneration.current;
+    const requestedScope = scope.current;
     setPicking(true); setError(""); setNotice(""); setShowRecent(false);
     try {
       const path = await bridge.selectProjectDirectory();
-      if (path === null) return;
+      if (path === null || !hasProjectAccess() || generation !== modalGeneration.current || requestedScope !== scope.current) return;
       if (mode === "open") { const selected = await bridge.openProject(path); await readRecents(); await selectProject(selected); }
       else {
-        const result = await bridge.importProject(path);
-        if (result.project) { await readRecents(); await selectProject(result.project); }
-        else if (result.operation) { rememberOperation(result.operation); setNotice("Importing an independent working copy; the original source will remain unchanged."); }
+        setImportPath(path); setImportDescription(""); setModal("import");
       }
     } catch (failure) { setError(errorText(failure)); }
     finally { setPicking(false); }
   }
   async function resume(entry: Recent) {
-    try { const selected = await bridge.openProject(entry.root); await readRecents(); await selectProject(selected); }
-    catch (failure) { setError(errorText(failure)); }
+    if(!hasProjectAccess())return;
+    let navigation = ++navigationGeneration.current;
+    const requestedModal = modalGeneration.current;
+    if (entry.status === "failed" || entry.import_error) {
+      setShowRecent(false); setImportRecovery({project: entry, error: entry.import_error || "Import incomplete."});
+      return;
+    }
+    try {
+      const selected = await bridge.openProject(entry.root);
+      if (!mounted.current || navigation !== navigationGeneration.current || requestedModal !== modalGeneration.current || !hasProjectAccess()) return;
+      await readRecents();
+      if (mounted.current && navigation === navigationGeneration.current && requestedModal === modalGeneration.current && hasProjectAccess()) {
+        const selection = selectProject(selected);
+        navigation = navigationGeneration.current;
+        await selection;
+      }
+    } catch (failure) { if (mounted.current && navigation === navigationGeneration.current && requestedModal === modalGeneration.current) setError(errorText(failure)); }
   }
+  function chooseSlot(slot: number) {
+    if (!hasProjectAccess()) return;
+    setSelectedSlot(slot); setError(""); setModal("slot");
+  }
+  function goMain() { void selectProject(null).catch(failure => setError(errorText(failure))); }
   async function send(message: string) {
     const origin = state.current.conversations[currentConversation];
-    if (!origin || !provider) { setError("Configure and select an available provider first."); return; }
+    if (!origin || !provider || !hasProjectAccess() || !providerSettings?.execution_allowed) { setError("Connect an eligible provider with available allowance in Definitions first."); return; }
     setError("");
     try { const op = await bridge.send(origin.conversation_id, message, provider); rememberOperation(op); mergeConversation(await bridge.conversationGet(origin.conversation_id)); }
     catch (failure) { setError(errorText(failure)); }
   }
   async function createProject() {
+    if(!hasProjectAccess())return;
+    const origin = projectOperationOrigin();
     setSubmitting(true); setError("");
-    try { const value = await bridge.createProject(name, description, provider); setCreationId(value.operation_id); rememberOperation(value); }
+    try { await trackProjectOperation(await bridge.createProject(name, description, undefined, repository || undefined, selectedSlot), origin); }
+    catch (failure) { if (ownsProjectOrigin(origin)) setError(errorText(failure)); }
+    finally { if (ownsProjectOrigin(origin)) setSubmitting(false); }
+  }
+  async function selectRepository() {
+    setPicking(true); setError("");
+    try { const path = await bridge.selectProjectDirectory(); if (path !== null) setRepository(path); }
     catch (failure) { setError(errorText(failure)); }
+    finally { setPicking(false); }
+  }
+  async function importProject() {
+    if(!hasProjectAccess())return;
+    const origin = projectOperationOrigin();
+    setSubmitting(true); setError("");
+    try {
+      const value = await bridge.importProject(importPath, importDescription, provider || undefined, selectedSlot);
+      if (value.operation) await trackProjectOperation(value.operation, origin);
+      else if (value.project && ownsProjectOrigin(origin)) { setModal(null); await readRecents(); await selectProject(value.project); }
+    } catch (failure) { if (ownsProjectOrigin(origin)) setError(errorText(failure)); }
+    finally { if (ownsProjectOrigin(origin)) setSubmitting(false); }
+  }
+  async function recoverImport(action: "retry" | "discard") {
+    if (!importRecovery || action === "retry" && !hasProjectAccess()) return;
+    const origin = importRecovery.project;
+    const operationOrigin = projectOperationOrigin();
+    setSubmitting(true); setError("");
+    try {
+      if (action === "retry") {
+        const value = await bridge.retryImport(origin, provider || undefined);
+        if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
+        else if (value.project) { setImportRecovery(null); await readRecents(); await selectProject(value.project); }
+      } else {
+        const value = await bridge.discardImport(origin);
+        if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
+        else { setImportRecovery(null); setNotice(value.message || "Incomplete import discarded; repository and authored content preserved."); await readRecents(); }
+      }
+    } catch (failure) { setError(errorText(failure)); }
     finally { setSubmitting(false); }
   }
   async function closeModal() {
-    if (creationId && active(operations[creationId]?.status)) {
+    const origin = projectOperationOrigins.current[creationId];
+    if (creationId && active(operations[creationId]?.status) && origin?.modal && ownsProjectOrigin(origin) && origin.modal === modal) {
       try {
         const result = await bridge.cancelOperation(creationId);
         rememberOperation(result);
         if (!active(result.status)) {
-          setCreationId("");
-          if (result.status === "SUCCEEDED" && result.project) {setModal(null); await readRecents(); await selectProject(result.project);}
-          else if (result.status === "CANCELLED") {setModal(null); setNotice(result.error || "Cancelled.");}
-          else setError(result.error || "Creation stopped.");
+          await finishProjectOperation(result);
         }
       } catch (failure) { setError(errorText(failure)); }
       return;
     }
-    modalGeneration.current++; setModal(null); setError("");
+    setModal(null); setError("");
   }
   async function openSummary(kind: "ideas" | "tasks") {
-    if (!project) return;
-    const generation = ++modalGeneration.current;
+    if (!project || !hasProjectAccess()) return;
     const origin = project;
-    setModal(kind); setSummary(null); setSummaryProject(origin.name); setError("");
+    setModal(kind); setSummary(null); setSummaryProject(origin.name); setSummaryOrigin({project:origin,kind}); setLoadingMore(false); setError("");
+    const generation = modalGeneration.current;
     try { const result = await bridge.summary(origin, kind); if (generation === modalGeneration.current) setSummary(result); }
     catch (failure) { if (generation === modalGeneration.current) setError(errorText(failure)); }
   }
+  async function openExecution() {
+    if (!project || !hasProjectAccess()) return;
+    const origin = project;
+    setExecutionProject(origin); setSelectedGroups([]); setSummary(null); setSummaryProject(origin.name); setSummaryOrigin({project:origin,kind:"tasks"}); setLoadingMore(false); setModal("execute"); setError("");
+    const generation = modalGeneration.current;
+    try { const result = await bridge.summary(origin, "tasks"); if (generation === modalGeneration.current) setSummary(result); }
+    catch (failure) { if (generation === modalGeneration.current) setError(errorText(failure)); }
+  }
+  async function loadMore() {
+    const cursor = summary?.next_cursor;
+    if (!summaryOrigin || cursor === null || cursor === undefined || loadingMore) return;
+    const generation = modalGeneration.current;
+    const origin = summaryOrigin;
+    setLoadingMore(true); setError("");
+    try {
+      const page = await bridge.summary(origin.project, origin.kind, cursor);
+      if (generation !== modalGeneration.current) return;
+      setSummary(previous => {
+        if (!previous) return page;
+        const groups = [...(previous.groups || [])];
+        const groupIds = new Set(groups.map(group => group.id));
+        for (const group of page.groups || []) if (!groupIds.has(group.id)) {groups.push(group); groupIds.add(group.id);}
+        return {...page,items:[...previous.items,...page.items],groups,empty:previous.empty && page.empty};
+      });
+    } catch (failure) {if (generation === modalGeneration.current) setError(errorText(failure));}
+    finally {if (generation === modalGeneration.current) setLoadingMore(false);}
+  }
   async function executeTasks() {
-    if (!project) return;
-    setError("");
-    try { const result = await bridge.execute(project, provider); if (result.empty) setNotice("No Tasks Yet"); else if (result.operation) rememberOperation(result.operation); }
-    catch (failure) { setError(errorText(failure)); }
+    if (!executionProject || selectedGroups.length === 0 || !provider || !hasProjectAccess() || !providerSettings?.execution_allowed) return;
+    const origin = executionProject;
+    const generation = modalGeneration.current;
+    setSubmitting(true); setError("");
+    try {
+      const result = await bridge.execute(origin, provider, selectedGroups);
+      if (result.operation) rememberOperation(result.operation);
+      if (generation !== modalGeneration.current) return;
+      if (result.empty) {setSummary({kind:"tasks",empty:true,items:[],groups:[]}); setSelectedGroups([]);}
+      else if (result.operation) {setModal(null); setNotice(`Started selected groups for ${origin.name}.`);}
+    } catch (failure) { if (generation === modalGeneration.current) setError(errorText(failure)); }
+    finally { if (generation === modalGeneration.current) setSubmitting(false); }
   }
   async function actOnRun(target: RunTarget, action: "apply" | "discard" | "cancel", summary = "") {
     setError("");
     try { rememberOperation(await bridge.runAction(target.project, target.run_id, action, summary)); if (action === "discard") setModal(null); }
     catch (failure) { setError(errorText(failure)); }
   }
-  async function saveProvider() {
-    setSubmitting(true); setError("");
-    try {
-      const parsed: unknown = JSON.parse(command);
-      if (!Array.isArray(parsed) || !parsed.every(item => typeof item === "string")) throw new Error("Enter a JSON array containing the native executable and arguments.");
-      const result = await bridge.providerConfigure(providerName, parsed);
-      setProviders(result.providers); setProvider(providerName); setModal(providerReturn); setProviderReturn(null);
-    } catch (failure) { setError(errorText(failure)); }
-    finally { setSubmitting(false); }
-  }
   const conversation = conversations[currentConversation];
   const busy = Boolean(conversation?.messages.some(message => active(message.status)));
   const currentOperation = conversation?.messages.filter(message => active(message.status)).at(-1)?.operation_id;
-  const cards = Object.values(operations).filter(item => project && item.project?.project_id === project.project_id && item.run && ["conversation", "execute"].includes(item.kind)).filter((item,index,all) => all.findIndex(other => other.run?.run_id === item.run?.run_id) === index);
-  const toolbar = <div className="provider-toolbar"><label>Provider<select aria-label="Provider" value={provider} onChange={event => setProvider(event.target.value)} disabled={!ready}>
-    <option value="">Select provider</option>{providers.map(item => <option key={item.provider} value={item.provider} disabled={!item.available}>{item.provider}{item.available ? "" : " (unavailable)"}</option>)}
-  </select></label><button type="button" onClick={() => {setProviderReturn(null); setError(""); setModal("provider");}} disabled={!ready}>Configure provider</button></div>;
+  const moreEntries = summary?.next_cursor !== null && summary?.next_cursor !== undefined
+    ? <button type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more"}</button> : null;
+  const cards = Object.values(operations).filter(item => item.project && ["conversation", "execute"].includes(item.kind) && (item.project.project_id === project?.project_id || active(item.run ? runStatuses[item.project.project_id + ":" + item.run.run_id]?.status || item.status : item.status))).filter((item,index,all) => !item.run || all.findIndex(other => other.project?.project_id === item.project?.project_id && other.run?.run_id === item.run?.run_id) === index);
+  const accessReason=providerPending?"Verifying the provider account?":provider && provider!==providerSettings?.selected_provider?"Connect the selected provider in Definitions.":providerSettings?.account.expires_at!==null && providerSettings?.account.expires_at!==undefined && clock>=providerSettings.account.expires_at?"Provider subscription verification expired. Refreshing?":providerSettings?.account.reason || "Connect a paid provider account in Definitions to use projects.";
+  const toolbar = <div className="provider-toolbar"><span>{provider ? provider.charAt(0).toUpperCase()+provider.slice(1) : "No provider selected"}</span><span>{project ? project.name : "Main conversation"}</span></div>;
   const actions = <div className="run-cards">{cards.map(card => {
+    if (!card.run) return <section className="run-card" key={card.operation_id} aria-label={`Operation for ${card.project!.name}`}><strong>{card.kind === "execute" ? "Task operation" : "Conversation operation"} · {card.project!.name}</strong>
+      <p role="status">{card.status} · {card.phase}</p>{card.error && <p role="alert">{card.error}</p>}
+      {active(card.status) && <button onClick={() => void bridge.cancelOperation(card.operation_id).then(rememberOperation).catch(failure => setError(errorText(failure)))}>Cancel operation</button>}</section>;
     const target = {project: card.project!, run_id: card.run!.run_id};
     const key = target.project.project_id + ":" + target.run_id;
     const run = runStatuses[key];
+    const engineRun = Boolean(card.run?.engine || run?.engine);
     if (run?.discarded) return null;
     const actionPending = Object.values(operations).some(item => item.kind === "action" && item.run?.run_id === target.run_id && active(item.status));
     return <section className="run-card" key={card.operation_id} aria-label={`Run for ${target.project.name}`}><strong>{card.kind === "execute" ? "Task run" : "Conversation run"} · {target.project.name}</strong>
       <p role="status">{run?.integrated ? "Changes applied" : (run?.status || card.status) + " · changes remain isolated"}</p>
       {card.error && <p role="alert">{card.error}</p>}
-      <div className="button-row">{active(run?.status || card.status) ? <button disabled={actionPending} onClick={() => void actOnRun(target, "cancel")}>Cancel run</button> : <>
-        {run?.status === "SUCCEEDED" && !run.integrated && <button disabled={actionPending} onClick={() => void actOnRun(target, "apply")}>Apply Changes</button>}
+      <div className="button-row">{active(run?.status || card.status) ? <button disabled={actionPending} onClick={() => void actOnRun(target, "cancel")}>Cancel run</button> : engineRun ? <p>Task history retained.</p> : <>
+        {run?.status === "SUCCEEDED" && !run.integrated && <button disabled={actionPending || !projectAccess} onClick={() => void actOnRun(target, "apply")}>Apply Changes</button>}
         <button disabled={actionPending} onClick={() => {setDiscardTarget(target); setDiscardSummary("Reviewed this run and retained its outcome."); setModal("discard");}}>Discard</button>
       </>}</div></section>;
   })}</div>;
 
-  return <><div className="app-shell" inert={modal !== null} data-gui-ready={ready ? "true" : "false"} data-page={project ? "project" : "main"}>
-    <aside className="sidebar"><button className="brand" aria-label="Main page" onClick={() => void selectProject(null).catch(failure => setError(errorText(failure)))}><img src={reference} alt="Corinthos — four-column temple and silver wordmark" /></button>
-      <nav aria-label={project ? "Project navigation" : "Main navigation"}>{project ? <>
-        <p className="project-name" title={project.root}>{project.name}</p>
-        <button onClick={() => void openSummary("ideas")}>Idea List</button><button onClick={() => void openSummary("tasks")}>Task List</button><button onClick={() => void executeTasks()} disabled={!ready}>Execute Tasks</button>
-      </> : <>
-        <button onClick={() => {setError(""); setModal("create");}} disabled={!ready}>Create Project</button>
-        <button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!ready || picking}>Resume Project</button>
-        {showRecent && <div className="recents" role="group" aria-label="Recent projects">{recent.slice(0,10).map((entry, index) => <button key={entry.root + index} disabled={!entry.available} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{entry.available ? entry.root : "Unavailable — choose another folder"}</small></button>)}<button className="choose-other" onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
-        <button onClick={() => void pick("import")} disabled={!ready || picking}>Import Project</button>
-      </>}</nav>
-      <footer><button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Connected" : "Connecting"}</small></footer>
-    </aside>
-    <main>{!ready && <div className="connection-state" role="status">{error || "Connecting to the local backend…"}<button onClick={() => void connect(true)}>Reconnect</button></div>}
+  return <><div className="app-shell" inert={modal !== null} data-gui-ready={ready ? "true" : "false"} data-page={showDefinitions ? "definitions" : project ? "project" : "main"}>
+    <header className="atlas-header"><button className="brand" aria-label="Main page" onClick={goMain}><img src={reference} alt="Corinthos" /></button><span className="atlas-identity">ATLAS</span></header>
+    <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))} onUpdate={()=>{setError("");setModal("update");}}/> : <>
+      <div className="atlas-scene"><AtlasCanvas projects={recent} selectedProjectId={project?.project_id || null} disabled={!projectAccess} onSelectMain={goMain} onSelectProject={selected => void resume(selected)} onSelectSlot={chooseSlot}/></div>
+      <section className="atlas-project-panel" aria-label={project ? "Project navigation" : "Atlas navigation"}>
+        {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={goMain}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count">{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / {ATLAS_CAPACITY} projects</span></p><button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!projectAccess || picking}>Resume Project</button></>}
+        {recent.some(entry=>entry.atlas_slot===null) && <p className="destination">Existing projects outside the Atlas remain in the project list.<button type="button" onClick={()=>setShowRecent(value=>!value)} disabled={!projectAccess}>Existing projects</button></p>}
+        {showRecent && <div className="recents" role="group" aria-label="All projects">{recent.map((entry, index) => <button key={entry.root + index} disabled={!entry.available || !projectAccess} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{!entry.available ? "Unavailable — choose another folder" : entry.import_error || entry.status === "failed" ? "Import incomplete" : entry.atlas_slot===null ? "Outside Atlas capacity" : entry.root}</small></button>)}<button className="choose-other" disabled={!projectAccess || picking} onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
+      </section>
+      <div className="atlas-status">
+{!ready && <div className="connection-state" role="status">{error || "Connecting to the local backend…"}<button onClick={() => void connect(true)}>Reconnect</button></div>}
       {picking && <p className="notice" role="status">Choose a local project folder. Cancel leaves the project unchanged.</p>}
       {notice && <p className="notice" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button></p>}
       {error && ready && <p className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}>×</button></p>}
-      {project?.import_source && <p className="copy-note">Independent working copy · original source preserved at <span title={project.import_source}>{project.import_source}</span></p>}
-      <ConversationView key={currentConversation || scope.current} title={project ? `This is the ${project.name} project page` : "Welcome to Corinthos"} messages={conversation?.messages || []} busy={busy || !ready || !conversation} error={conversation?.omitted ? "Older messages were omitted from this bounded view." : undefined} onSend={message => void send(message)} onCancel={currentOperation ? () => void bridge.cancelOperation(currentOperation).then(rememberOperation).catch(failure => setError(errorText(failure))) : undefined} toolbar={toolbar} actions={actions} />
+      {importRecovery && <section className="notice" aria-label="Incomplete project import"><strong>Import incomplete · {importRecovery.project.name}</strong><p>{importRecovery.error}</p>{creationId && <p role="status">{operations[creationId]?.phase || "Working"}</p>}<div className="button-row"><button disabled={submitting || Boolean(creationId) || !projectAccess} onClick={() => void recoverImport("retry")}>Retry import</button>{importRecovery.project.status !== "ready" && <button disabled={submitting || Boolean(creationId)} onClick={() => void recoverImport("discard")}>Discard incomplete import</button>}</div></section>}
+      {!projectAccess && ready && <section className="notice" role="status">{accessReason}<button onClick={openDefinitions}>Open Definitions</button></section>}
+      {Object.values(operations).filter(op=>op.kind==="provider" && active(op.status)).map(op=><section className="notice" key={op.operation_id} role="status"><span>{op.phase}</span><button onClick={()=>void cancelProviderOperation(op.operation_id)}>Cancel connection</button></section>)}
+      {project && !projectAccess && <section className="project-lock"><p>Project access is locked until the provider account is verified.</p></section>}
+      </div>
+      <div className="atlas-chat-dock">{project && !projectAccess ? actions : <ConversationView compact key={currentConversation || scope.current} title={project ? `This is the ${project.name} project page` : "Welcome to Corinthos"} messages={conversation?.messages || []} busy={busy || !ready || !conversation || !executionAllowed} error={conversation?.omitted ? "Older messages were omitted from this bounded view." : undefined} onSend={message => void send(message)} onCancel={currentOperation ? () => void bridge.cancelOperation(currentOperation).then(rememberOperation).catch(failure => setError(errorText(failure))) : undefined} toolbar={toolbar} actions={actions}/>}</div>
+    </>}
     </main>
+    <footer className="atlas-footer"><button className="definitions-icon" aria-label="Definitions" title="Definitions" onClick={openDefinitions} disabled={!ready}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m9 3-.8 2.5-2.6.7-2 2 1.1 2.4-.7 2.7 1.2 2.4 2.6.4 1.6 2.1 2.7-.2 2.2 1.4 2.3-1.3.8-2.5 2.6-.7 1-2.5-1.4-2.2.2-2.7-2.1-1.6-.4-2.6-2.4-1.2-2.7.7L10.9 3Z"/><circle cx="12" cy="11" r="3"/></svg><span className="visually-hidden">Definitions</span></button>{!showDefinitions && <button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button>}<small>{backend?.desktop.version || "Corinthos"} · {ready ? "Local" : "Connecting"}</small></footer>
   </div>
-  {modal && <Modal title={modal === "create" ? "Create Project" : modal === "provider" ? "Configure provider" : modal === "update" ? "Update Corinthos" : modal === "discard" ? "Discard isolated run" : `${modal === "ideas" ? "Idea List" : "Task List"} — ${summaryProject}`} onClose={() => void closeModal()}>
+  {modal && <Modal title={modal === "slot" ? "Add a project" : modal === "create" ? "Create Project" : modal === "import" ? "Import Project" : modal === "execute" ? `Execute Task — ${summaryProject}` : modal === "update" ? "Update Corinthos" : modal === "discard" ? "Discard isolated run" : `${modal === "ideas" ? "Idea List" : "Task List"} — ${summaryProject}`} onClose={() => void closeModal()}>
     {error && <p role="alert">{error}</p>}
+    {modal === "slot" && <><p className="slot-introduction">Start something new or bring an existing repository into this space.</p><div className="slot-options"><button type="button" aria-label="Create Project" onClick={()=>setModal("create")} disabled={!projectAccess}>Create Project<span>A new project with its own context</span></button><button type="button" aria-label="Import Project" onClick={()=>void pick("import")} disabled={!projectAccess || picking}>Import Project<span>Connect an existing repository</span></button></div></>}
     {modal === "create" && <form onSubmit={event => {event.preventDefault(); void createProject();}}>
       <label htmlFor="project-name">Project name</label><input id="project-name" value={name} maxLength={80} required disabled={Boolean(creationId)} onChange={event => setName(event.target.value)} />
       <label htmlFor="project-description">Project description</label><textarea id="project-description" value={description} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setDescription(event.target.value)} />
-      <p className="destination">Destination: <span>{base}{base.includes("\\") ? "\\" : "/"}{name || "<project name>"}</span></p>
-      {!provider && <p>Select a provider in the composer before creating a project. <button type="button" onClick={() => {setProviderReturn("create"); setModal("provider");}}>Configure provider</button></p>}
+      <p className="destination">Project data: <span>{base}</span></p>
+      <p className="destination">Repository: <span>{repository || "Select now or register one later"}</span></p><button type="button" disabled={picking || Boolean(creationId) || !projectAccess} onClick={() => void selectRepository()}>Select repository</button>
       {creationId && <p role="status">{operations[creationId]?.phase || "Preparing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}
-      <div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !provider} type="submit">Create Project</button></div>
+      <div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess} type="submit">Create Project</button></div>
     </form>}
-    {modal === "provider" && <form onSubmit={event => {event.preventDefault(); void saveProvider();}}><p>Use an installed native executable that accepts the prompt on standard input. Provider sign-in uses its own normal configuration.</p><label htmlFor="provider-name">Provider name</label><input id="provider-name" value={providerName} maxLength={64} required onChange={event => setProviderName(event.target.value)} /><label htmlFor="provider-command">Executable and arguments (JSON array)</label><textarea id="provider-command" value={command} required placeholder={'["C:\\Tools\\provider.exe", "argument"]'} onChange={event => setCommand(event.target.value)} /><div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting}>Save provider</button></div></form>}
+    {modal === "import" && <form onSubmit={event => {event.preventDefault(); void importProject();}}><p className="destination">Repository: <span>{importPath}</span></p><p>The repository stays in this folder. Corinthos stores project context and workflow history separately.</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} />{creationId && <p role="status">{operations[creationId]?.phase || "Importing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>Import selected project</button></div></form>}
     {modal === "update" && <ProductUpdate methods={backend?.connection === "ready" ? backend.handshake.methods : []} />}
-    {(modal === "ideas" || modal === "tasks") && <>{!summary && !error ? <p role="status">Reading current project content…</p> : summary?.empty ? <p className="empty">Nothing Yet</p> : <ul className="summary-list">{summary?.items.map((item,index) => <li key={index}>{item}</li>)}</ul>}</>}
+    {(modal === "ideas" || modal === "tasks") && <>{!summary && !error ? <p role="status">Reading current project content…</p> : summary?.empty ? <p className="empty">Nothing Yet</p> : <ul className="summary-list">{summary?.items.map((item,index) => <li key={index}>{item}</li>)}</ul>}{moreEntries}</>}
+    {modal === "execute" && <>{!summary && !error ? <p role="status">Reading implementation groups…</p> : summary && !summary.groups?.length && !moreEntries ? <p className="empty">Nothing Yet</p> : summary?.groups?.length ? <><p>Choose the groups to execute for {executionProject?.name}.</p><ul className="summary-list">{summary.groups.map(group => <li key={group.id}><label style={{display:"flex",alignItems:"center",gap:"0.7rem"}}><input style={{width:"auto"}} type="checkbox" checked={selectedGroups.includes(group.id)} onChange={event => setSelectedGroups(previous => event.target.checked ? [...previous, group.id] : previous.filter(id => id !== group.id))} />{group.title} · {group.status}</label></li>)}</ul>{!executionAllowed && <p>Provider allowance is exhausted or unavailable. Check Definitions before executing groups.</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || selectedGroups.length === 0 || !provider || !executionAllowed} onClick={() => void executeTasks()}>Execute selected groups</button></div></> : summary && <p>No executable groups on this page.</p>}{moreEntries}</>}
     {modal === "discard" && discardTarget && <form onSubmit={event => {event.preventDefault(); void actOnRun(discardTarget, "discard", discardSummary);}}><p>Discard the isolated output for <strong>{discardTarget.project.name}</strong>. Existing project files are preserved.</p><label htmlFor="discard-summary">Retained outcome summary</label><textarea id="discard-summary" value={discardSummary} required maxLength={2048} onChange={event => setDiscardSummary(event.target.value)} /><div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary">Discard</button></div></form>}
   </Modal>}
   </>;

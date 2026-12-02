@@ -56,7 +56,8 @@ def _identity(root: Path) -> dict:
         raise IntegrityError("Workspace is not initialized; run project init for this root first.")
     value = read_json(path)
     try:
-        valid_id = str(uuid.UUID(value["project_id"])) == value["project_id"]
+        parsed_id = uuid.UUID(value["project_id"])
+        valid_id = value["project_id"] in {str(parsed_id), parsed_id.hex}
     except (KeyError, TypeError, ValueError, AttributeError):
         valid_id = False
     if (
@@ -106,6 +107,10 @@ def _preflight(root: Path, documents: dict[str, bytes]) -> None:
 def initialize(root) -> dict:
     """Fill missing blueprint files; never overwrite existing project content."""
     path = _root(root)
+    from corinthos.projects import is_managed
+
+    if is_managed(path):
+        return open_project(path)
     _legacy(path)
     documents = _resources()
     documents.update({f"context/{name}": b"" for name in _CONTEXT_FILES})
@@ -145,6 +150,12 @@ def initialize(root) -> dict:
 def open_project(root) -> dict:
     """Read an initialized workspace without migration or metadata mutation."""
     path = _root(root)
+    from corinthos.projects import ProjectCatalog, is_managed, read_project
+
+    if is_managed(path):
+        project = read_project(path)
+        project = ProjectCatalog(project["catalog_home"]).get(project["project_id"])
+        return {**project, "workspace_format": WORKSPACE_FORMAT, "managed": True}
     _legacy(path)
     identity = _identity(path)
     for name in _BASE_DIRS:
@@ -158,12 +169,19 @@ def open_project(root) -> dict:
 
 def status(root) -> dict:
     """Return project identity and the canonical local task location."""
-    return {**open_project(root), "task_root": "task", "continuity": "context_agents/corinthos"}
+    project = open_project(root)
+    return {
+        **project,
+        "task_root": "agents" if project.get("managed") else "task",
+        "continuity": "agents/runtime" if project.get("managed") else "context_agents/corinthos",
+    }
 
 
 def group_paths(root, group, *, create: bool = False) -> tuple[Path, Path]:
     """Resolve one positive group's paths, optionally creating only missing artifacts."""
     identity = open_project(root)
+    if identity.get("managed"):
+        raise IntegrityError("Use managed engine group identifiers and generated report exports.")
     if type(group) is not int or not 1 <= group <= 1_000_000:
         raise IntegrityError("Group must be a positive integer no larger than 1000000.")
     path = Path(identity["root"])

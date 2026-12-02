@@ -1,8 +1,8 @@
 # Corinthos
 
-Corinthos is a local Python application for project workspaces and project-local development skills. One installation serves multiple independent projects. Skills define planning, implementation, independent review, correction and orchestration; the backend supplies processes, isolation, persistence and installed-app Update.
+Corinthos is a local Python application with a reusable LangGraph workflow core, SQLite project memory, Ponytail engineering guidance, Graphify code retrieval and passive usage/timing reports. One installation serves multiple independent projects.
 
-This development snapshot replaces the former Engines, project contracts and approval/publication machinery. Legacy `.corinthos` and `.nukytera` project state is preserved and explicitly refused for execution. Use a separate prototype workspace; no automatic migration is supplied.
+The desktop is Atlas: a monochrome isometric project world with a central Main tile, expanding project rings and a bottom conversation dock. Project tiles expose Idea List, Task List and Execute Task; Definitions sits at the lower left with native provider connections, global model tiers and installed-app Update. The internal core has its own explicit CLI and data namespace. Legacy `.corinthos` and `.nukytera` project state is preserved; no automatic migration is supplied.
 
 ## Start from source
 
@@ -22,11 +22,34 @@ corinthos project open --root <absolute-project-path>
 corinthos skill list --root <absolute-project-path>
 ```
 
-Initialization fills missing blueprint files, including all 17 bundled skills. Existing repository content, context, custom instructions and customized skills remain intact. Project identity and compact continuity live in `context_agents/corinthos/`. Numbered artifacts use `task/task_N/` and `task_agents/task_N_agents/`.
+For the managed layout, use `corinthos project create` or `corinthos project import`. Python provisions a cataloged project and registers an external repository without copying it. Five fixed context documents, project testing definitions and separate application/checkpoint databases live in the Corinthos data area. Failed imports retain resumable state; re-import preserves authored context and last-good content. See [managed projects, analysis, model selection and CI](docs/managed-projects.md).
 
-## Run a local skill
+The retained `project init` interface fills missing legacy blueprint content, including the 21 target skills. Existing repository content, context, custom instructions and customized skills remain intact. Older `context_agents/corinthos/` workspaces remain explicit compatibility inputs; `project migrate` preserves their database histories in the managed layout.
 
-Configure a native executable and its arguments as a JSON array. The executable receives a UTF-8 prompt on stdin, runs without a shell and must implement the selected skill. Choose arguments supported by your installed provider. Live Codex/Claude behavior has not been verified for this redesign.
+## Use the internal core
+
+```text
+corinthos engine init --root <absolute-project-path>
+corinthos engine idea add --root <project> --title "Improve the application"
+corinthos engine group add --root <project> --idea <idea-id> --title "Independent work" --worktree <working-directory>
+corinthos engine task add --root <project> --group <group-id> --title "Implement the change" --description "Goal and required behavior"
+corinthos engine run --root <project> --group <group-id> --provider codex
+corinthos engine report --root <project> --run-id <run-id>
+```
+
+The core executes ordered tasks through the shared implementation/review/guide attempt loop. Python owns state transitions; SQLite retains original goals, attempt instructions and report histories. LangGraph checkpoints live separately from application records. Parallel groups require independent working directories.
+
+Relevant skills and workflows explicitly load pinned Ponytail instruction bodies and run scoped Graphify commands before provider dispatch. Code-only graphs identify their source worktree/content generation. Generated Markdown exports and graph artifacts can be recreated from their authoritative sources.
+
+Built-in adapters translate structured engine requests and conversations through Claude, Codex, Gemini and Grok's native clients. Definitions discovers installed tools, verifies eligible paid access and stores High/Medium/Low model mappings in global SQLite; project Markdown does not override them. First launch selects no provider, and successful connections are remembered. Controlled processes verify all four protocols; live acceptance is Codex-only. See [provider connections](docs/providers.md) and [manual core use](docs/internal-engine.md).
+
+Passive reports distinguish reported, estimated and unavailable usage, operation timing, retries and waiting evidence. Telemetry does not decide task outcomes. Atlas currently visualizes projects and their actions; agent-performance trees, dynamic group admission, per-merge updater scheduling, hosted schedules and default evaluator twins remain future work.
+
+For a separate copy containing only the engine and manual skills, run `python tools/export_internal_engine.py <new-empty-folder>` from the maintained repository. The exporter excludes the GUI, `.git`, developer environments and project/runtime data, and retains license notices and file hashes. See [third-party attribution](docs/third-party.md).
+
+## Retained workspace skill execution
+
+Use Definitions or `corinthos provider connect codex` to connect a native client, then inspect the returned operation with `corinthos provider operation OPERATION_ID`. The global SQLite model tiers control skill execution; conversations use Medium. Custom native executable/argument JSON arrays remain an explicit extension for existing integrations, subject to the same paid-access policy.
 
 ```text
 corinthos provider configure local --command-json '["/absolute/provider","argument"]'
@@ -54,9 +77,9 @@ Cleanup saves the summary before removing temporary artifacts, preserves pending
 
 ## Desktop and verification
 
-The Windows desktop has two pages: Main and Project. Main conversation is independent of remembered projects; Project conversation uses its workspace instructions, context and local skills. The left sidebar provides project creation/resumption/import or project ideas/tasks/execution, with Update anchored in its footer. The locally packaged temple/wordmark reference supplies the navy, silver, gold and cyan identity. See the [GUI guide](docs/gui.md).
+The Windows desktop has Main, Project and Definitions pages. Main conversation is independent of remembered projects; Project conversation uses its workspace instructions, context and local skills. Their sidebar provides project creation/resumption/import or project ideas/tasks/execution, with Update in its footer. Definitions has no sidebar and owns provider connections and model choices, alongside placeholder Language and Dark Mode controls. Current paid verification enables project access; Update, connection recovery and owned status/cancellation remain available when locked. The packaged reference supplies the existing identity. See the [GUI guide](docs/gui.md).
 
-Creation invokes the real local `create-project` skill, retains name/description and publishes only successful owned staging. Unmanaged source import makes a disclosed independent working copy, preserving the original files and Git metadata. Project conversation/task results stay isolated until Apply Changes succeeds; Discard retains an outcome summary. See [backend operations](docs/backend.md) and [architecture](docs/architecture.md).
+Managed creation uses the shared deterministic Python operation. Import registers the selected external repository, preserves the description and performs graph-first analysis. Idea List shows decisions, Task List shows implementation groups, and Execute Task selects groups for codemaster; empty views show `Nothing Yet`. Resume retains recent projects and Choose Other. Project conversation results keep their scoped Apply/Discard/Cancel behavior. See [backend operations](docs/backend.md), [managed projects](docs/managed-projects.md) and [architecture](docs/architecture.md).
 
 ```text
 python -m pytest
@@ -64,6 +87,6 @@ python -m ruff check .
 python -m ruff format --check .
 ```
 
-Current tests cover disposable workspace preservation, controlled real worker overlap/conflicts, skill artifacts, continuity/reopen and retained Update safeguards. Offline controlled providers do not establish live AI-provider correctness. CI additionally checks installed-wheel resources, platform/runtime packaging and the native bridge. No release publication or real user-project migration is part of this snapshot.
+Tests cover disposable workspace preservation, controlled real worker overlap/conflicts, core task attempts, actual pinned Graphify fixture commands, native provider protocols, paid-access admission, model binding, scoped usage accounting and retained Update safeguards. Controlled providers do not establish live AI-provider correctness. CI also checks installed resources and the native bridge. Desktop conversations use native adapters, and selected groups enter the managed codemaster pipeline. No release publication or real user-project migration is part of this snapshot.
 
-Licensed under [MPL-2.0](LICENSE).
+Corinthos is licensed under [MPL-2.0](LICENSE). Bundled guidance and tooling retain their [upstream licenses](docs/third-party.md).

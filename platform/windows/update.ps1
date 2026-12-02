@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 #Requires -Version 5.1
 [CmdletBinding()]
-param([Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{32}$')][string] $OperationId)
+param(
+    [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{32}$')][string] $OperationId,
+    [ValidateSet('User', 'Machine')][string] $Scope = 'User'
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -10,11 +13,63 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release.ps1')
 
 function Invoke-UpdateHost([string] $Action, [string[]] $Values = @()) {
-    $python = Join-Path $script:UpdateRoot 'host\runtime\python.exe'
+    $python = $script:UpdateHost
     Assert-PlainPath $python
+    if ($Action -in @('_plan', '_verify')) { $Values = @($script:UpdateRoot) }
     $result = & $python -I -B -X utf8 -m corinthos.updater $Action $OperationId @Values
     if ($LASTEXITCODE -ne 0) { throw 'The external update verifier could not complete its check.' }
     return $result
+}
+
+function Copy-UpdateTree([string] $Source, [string] $Destination) {
+    Assert-PlainPath $Source
+    [void][IO.Directory]::CreateDirectory($Destination)
+    $count = 0
+    $bytes = [long]0
+    foreach ($entry in Get-SetupInventory $Source -ProtectProjects) {
+        $relative = $entry.Substring($entry.IndexOf(':') + 1)
+        $sourcePath = Join-Path $Source $relative
+        $target = Join-Path $Destination $relative
+        Assert-PlainPath $sourcePath
+        if (++$count -gt 20000) { throw 'The update tree exceeds its file budget.' }
+        if ($entry.StartsWith('directory:')) { [void][IO.Directory]::CreateDirectory($target) }
+        else {
+            $bytes += [IO.FileInfo]::new($sourcePath).Length
+            if ($bytes -gt 1GB) { throw 'The update tree exceeds its byte budget.' }
+            [IO.File]::Copy($sourcePath, $target, $false)
+        }
+    }
+}
+
+function New-MachineUpdateStage($Paths, [bool] $IncludeCandidate) {
+    $stage = Join-Path $Paths.Programs ('.Corinthos-update-' + [guid]::NewGuid().ToString('N'))
+    Assert-PlainPath $stage
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]::new($sid), 'FullControl',
+            'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    # Child owners cannot restore normal-user write access through WRITE_DAC.
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+        [Security.Principal.SecurityIdentifier]::new('S-1-3-4'), 'ReadPermissions',
+        'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    [void][IO.Directory]::CreateDirectory($stage, $acl)
+    foreach ($name in @('runtime', 'app')) {
+        Copy-UpdateTree (Join-Path $script:UpdateSource $name) (Join-Path $stage "host\$name")
+    }
+    if ($IncludeCandidate) {
+        foreach ($name in @('manifest.json', 'manifest.sig')) {
+            $source = Join-Path $script:UpdateRoot $name
+            Assert-PlainPath $source
+            if ([IO.FileInfo]::new($source).Length -gt 1MB) { throw 'The update metadata exceeds its budget.' }
+            [IO.File]::Copy($source, (Join-Path $stage $name), $false)
+        }
+        Copy-UpdateTree (Join-Path $script:UpdateRoot 'candidate') (Join-Path $stage 'candidate')
+    }
+    return $stage
 }
 
 function Set-UpdatePhase([string] $Phase, [string] $Code = '') {
@@ -23,17 +78,18 @@ function Set-UpdatePhase([string] $Phase, [string] $Code = '') {
     $null = Invoke-UpdateHost '_phase' $values
 }
 
-function Get-UpdateClients([string] $Install) {
+function Get-UpdateClients([string] $Install, [string] $Previous) {
     $filter = "Name='corinthos.exe' OR Name='corinthos-desktop.exe' OR Name='python.exe' OR Name='pythonw.exe'"
     foreach ($process in Get-CimInstance Win32_Process -Filter $filter -ErrorAction Stop) {
-        if ($process.ExecutablePath -and $process.ExecutablePath.StartsWith("$Install\", [StringComparison]::OrdinalIgnoreCase)) {
+        if ($process.ExecutablePath -and ($process.ExecutablePath.StartsWith("$Install\", [StringComparison]::OrdinalIgnoreCase) -or
+            $process.ExecutablePath.StartsWith("$Previous\", [StringComparison]::OrdinalIgnoreCase))) {
             $process.ProcessId
         }
     }
 }
 
 function Enter-UpdateRuntime($Paths) {
-    $path = Join-Path $Paths.Programs '.Corinthos-runtime.lock'
+    $path = $Paths.RuntimeLock
     Assert-PlainPath $path
     if ([IO.File]::Exists($path) -and [IO.FileInfo]::new($path).Length -ne 0) {
         throw 'The runtime admission file is not an empty Corinthos lock.'
@@ -44,7 +100,7 @@ function Enter-UpdateRuntime($Paths) {
         $accepted = $false
         try {
             $gate = [IO.FileStream]::new($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-            $accepted = !@(Get-UpdateClients $Paths.Install).Count
+            $accepted = !@(Get-UpdateClients $Paths.Install $Paths.Previous).Count
             if ($accepted) { return $gate }
         } catch [IO.IOException] {
             # Normal clients retain a shared admission handle until they exit.
@@ -98,11 +154,23 @@ function Restore-UpdateRuntime($Paths, $Plan) {
 }
 
 function Invoke-CorinthosUpdate {
-    $paths = Get-CorinthosPaths
+    Assert-CorinthosScope $Scope
+    $paths = Get-CorinthosPaths -Scope $Scope
     $script:UpdateRoot = Join-Path $paths.State "updates\$OperationId"
+    $script:UpdateSource = $paths.Install
+    if ($Scope -eq 'Machine' -and [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\').Equals(
+        (Join-Path $paths.Previous 'platform\windows'), [StringComparison]::OrdinalIgnoreCase)) {
+        $script:UpdateSource = $paths.Previous
+    }
+    $script:UpdateHost = if ($Scope -eq 'Machine') {
+        Join-Path $script:UpdateSource 'runtime\python.exe'
+    } else { Join-Path $script:UpdateRoot 'host\runtime\python.exe' }
     Assert-PlainPath $script:UpdateRoot
+    $expectedHelper = if ($Scope -eq 'Machine') {
+        Join-Path $script:UpdateSource 'platform\windows'
+    } else { Join-Path $script:UpdateRoot 'helper' }
     if ($OperationId.Length -ne 32 -or
-        ![IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\').Equals((Join-Path $script:UpdateRoot 'helper'), [StringComparison]::OrdinalIgnoreCase)) {
+        ![IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\').Equals($expectedHelper, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Run only the helper belonging to this durable update operation.'
     }
     $plan = Invoke-UpdateHost '_plan' | ConvertFrom-Json
@@ -110,6 +178,10 @@ function Invoke-CorinthosUpdate {
         $plan.installed_version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
         $plan.candidate_version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
         throw 'The durable update identity is invalid.'
+    }
+    if ($plan.installation_scope -cne $Scope -or ($plan.installation_root -and
+        ![IO.Path]::GetFullPath($plan.installation_root).Equals($paths.Install, [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'The update belongs to a different installation scope or engine root.'
     }
     $mutex = $gate = $null
     $movedOld = $movedCandidate = $false
@@ -121,6 +193,11 @@ function Invoke-CorinthosUpdate {
         catch { Set-UpdatePhase 'BUSY' 'BUSY'; return }
         $gate = Enter-UpdateRuntime $paths
         if (!$gate) { Set-UpdatePhase 'BUSY' 'BUSY'; return }
+
+        if ($Scope -eq 'Machine') {
+            $script:UpdateRoot = New-MachineUpdateStage $paths (![IO.Directory]::Exists($paths.Previous))
+            $script:UpdateHost = Join-Path $script:UpdateRoot 'host\runtime\python.exe'
+        }
 
         if ([IO.Directory]::Exists($paths.Previous)) {
             # A lost terminal record never authorizes discarding the recoverable incumbent.
@@ -159,6 +236,7 @@ function Invoke-CorinthosUpdate {
         $movedOld = $true
         [IO.Directory]::Move($candidate, $paths.Install)
         $movedCandidate = $true
+        Protect-CorinthosEngine $paths.Install $Scope
         Test-UpdateHealth $paths.Install $plan.candidate_version
         Write-InstallManifest $paths.Install 'installed' $plan.candidate_version $script:UpdateRoot
         if ($plan.restart_gui) {

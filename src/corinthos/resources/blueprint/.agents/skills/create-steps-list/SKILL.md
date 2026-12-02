@@ -1,14 +1,27 @@
 ---
 name: create-steps-list
-description: Translate a guide of planned new features into an actual list of technical implementation steps.
+description: Propose ordered technical tasks for a SQLite-managed Corinthos group.
+Model Potency: High
 ---
 
 # Create Steps List
 
+## Required Actions
+
+1. Run `corinthos engine context --root PROJECT --stage create-steps-list --group GROUP_ID`, adding `--attempt ATTEMPT_ID` when supplied. Project-scoped operations may also receive `--group GROUP_ID` or `--task TASK_ID`. Replace placeholders with the bound identifiers.
+2. Require successful `ponytail.load` in full mode, `graph.ensure` and `graph.query` receipts. Read the actual loaded instruction body and source-linked graph context.
+3. If the engine already supplied this context, verify its current request, project/worktree, task/attempt and source-generation binding instead of launching duplicate actions. Written slash syntax or another worker's receipt is not current activation evidence.
+4. Report missing, failed or stale required actions before proceeding. Python owns refresh, retry and any documented not-applicable outcome.
+
 ## Workflow
-1. You will receive an integer corresponding to the implementation group you will translate into sequential technical implementation steps.
-2. Study, learn and analyze the corresponding group's planned new features in "task/implementation-groups.md", according to the integer you received.
-3. Define separate, clear and sequential implementation steps.
-4. There will be a folder "task/task_?", with "?" corresponding to the integer you received. Write down your list of steps in "task/task_?/implementation-steps.md".
-5. For each step, put a "checked/unchecked" option for future reference to guide what's already implemented or not.
-6. Report back to the User or caller skill the number of steps, a brief description on all of them, and flag unresolved dependencies.
+
+1. Read the selected idea, group goals and existing task records supplied by Corinthos. SQLite owns IDs, order and statuses; exported Markdown is a readable view.
+2. Inspect the relevant source and shared interfaces identified by Graphify. Flag unresolved dependencies; graph separation alone does not prove independence.
+3. Propose clear, ordered tasks with descriptions and acceptance criteria using the request's task schema. A step is a task, not an additional planning level.
+4. Return the task proposals in `tasks` and describe their dependencies in `report`. Python validates and persists them; do not edit a Markdown checklist to change order or completion.
+
+## Response and Manual Use
+
+Return one JSON object with `status` (success, changes-needed or blocked) and Markdown prose in `report`. Use the additional fields requested by the supplied schema; do not put prose outside the JSON object. Report usage only when actually available from the provider.
+
+For manual use, save the response as RESPONSE.json and run `corinthos engine result --root PROJECT --request REQUEST_ID --file RESPONSE.json`, using the request ID returned by context. Python validates and persists the result in SQLite. Regenerate readable attempt histories with `corinthos engine export --root PROJECT --task TASK_ID`; editing an export does not change the stored record.

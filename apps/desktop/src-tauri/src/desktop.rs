@@ -253,22 +253,33 @@ async fn finish_update(
 
 #[tauri::command]
 async fn select_project_directory(window: tauri::WebviewWindow) -> Result<Option<String>, &'static str> {
+    select_path(window, false).await
+}
+
+#[tauri::command]
+async fn select_provider_executable(window: tauri::WebviewWindow) -> Result<Option<String>, &'static str> {
+    select_path(window, true).await
+}
+
+async fn select_path(window: tauri::WebviewWindow, provider: bool) -> Result<Option<String>, &'static str> {
     use corinthos_desktop::directory_picker;
+    let unavailable = if provider { directory_picker::PROVIDER_UNAVAILABLE } else { directory_picker::UNAVAILABLE };
     if window.label() != "main" {
-        return Err(directory_picker::UNAVAILABLE);
+        return Err(unavailable);
     }
     #[cfg(windows)]
     {
         let (sender, mut receiver) = tauri::async_runtime::channel(1);
-        std::thread::Builder::new().name("corinthos-folder-picker".to_owned()).spawn(move || {
-            let selected = window.hwnd().map_err(|_| directory_picker::FAILED)
-                .and_then(directory_picker::select);
+        let failed = if provider { directory_picker::PROVIDER_FAILED } else { directory_picker::FAILED };
+        std::thread::Builder::new().name("corinthos-path-picker".to_owned()).spawn(move || {
+            let selected = window.hwnd().map_err(|_| failed)
+                .and_then(|owner| if provider { directory_picker::select_provider(owner) } else { directory_picker::select(owner) });
             let _ = sender.blocking_send(selected);
-        }).map_err(|_| directory_picker::FAILED)?;
-        receiver.recv().await.ok_or(directory_picker::FAILED)?
+        }).map_err(|_| failed)?;
+        receiver.recv().await.ok_or(failed)?
     }
     #[cfg(not(windows))]
-    Err(directory_picker::UNAVAILABLE)
+    Err(unavailable)
 }
 
 pub fn run() {
@@ -301,6 +312,7 @@ pub fn run() {
             workspace_request,
             restart_backend,
             select_project_directory,
+            select_provider_executable,
             finish_update,
         ])
         .build(tauri::generate_context!())

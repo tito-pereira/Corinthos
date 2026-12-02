@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "name": "cor3",
+  "stages": {
+    "create-steps-list": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "group",
+      "model_potency": "High"
+    },
+    "create-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task",
+      "model_potency": "High"
+    },
+    "implement-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task",
+      "model_potency": "High"
+    },
+    "review-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task",
+      "model_potency": "High"
+    },
+    "guide-feature": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "task",
+      "not_applicable_when": [
+        "Returning an already-supported success without analyzing new code or writing correction instructions"
+      ],
+      "model_potency": "High"
+    },
+    "code-updater": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project",
+      "model_potency": "High"
+    },
+    "docs-updater": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project",
+      "not_applicable_when": [
+        "Prose-only formatting without source or architecture claims"
+      ],
+      "model_potency": "Medium"
+    },
+    "codemaster": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project",
+      "not_applicable_when": [
+        "Deterministic integration without model-driven code or reasoning"
+      ],
+      "model_potency": "High"
+    },
+    "validate-feature": {
+      "required_actions": [
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": null,
+      "scope": "group",
+      "deterministic": true,
+      "model_potency": null
+    },
+    "get-ideas": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "get-groups": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "add-group": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project",
+      "model_potency": "High"
+    },
+    "rmv-group": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "add-decision": {
+      "required_actions": [],
+      "guidance_mode": null,
+      "scope": "project",
+      "model_potency": "Medium"
+    },
+    "rmv-decision": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "analyze-project": {
+      "required_actions": [
+        "ponytail.load",
+        "graph.ensure",
+        "graph.query"
+      ],
+      "guidance_mode": "full",
+      "scope": "project",
+      "model_potency": "High"
+    },
+    "auto-code": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "clean-reports": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "create-project": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "import-project": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    },
+    "orchestrator": {
+      "required_actions": [],
+      "deterministic": true,
+      "model_potency": null
+    }
+  }
+}

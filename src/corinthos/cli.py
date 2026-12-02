@@ -13,6 +13,34 @@ from corinthos.runtime_gate import client_runtime
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if (
+        argv[:1] == ["project"]
+        and len(argv) > 1
+        and argv[1]
+        in {
+            "create",
+            "import",
+            "retry",
+            "discard",
+            "relink",
+            "show",
+            "list",
+            "migrate",
+            "analyze",
+            "validate",
+            "testing",
+        }
+    ):
+        from corinthos.project_cli import main as project_main
+
+        with client_runtime():
+            return project_main(argv[1:])
+    if argv[:1] == ["engine"]:
+        from corinthos.engine.cli import main as engine_main
+
+        with client_runtime():
+            return engine_main(argv[1:])
     parser = argparse.ArgumentParser(
         prog="corinthos", description="Local project workspaces and skills."
     )
@@ -24,7 +52,19 @@ def main(argv=None):
         ("run", ("get", "list", "cancel", "integrate", "discard")),
         ("continuity", ("show", "save")),
         ("cleanup", ("reports", "group", "planning")),
-        ("provider", ("list", "configure")),
+        (
+            "provider",
+            (
+                "list",
+                "configure",
+                "settings",
+                "connect",
+                "refresh",
+                "disconnect",
+                "model",
+                "operation",
+            ),
+        ),
         ("update", ("check", "start", "status", "finish")),
     ):
         parent = families.add_parser(family)
@@ -67,6 +107,16 @@ def main(argv=None):
             if family == "provider" and action == "configure":
                 command.add_argument("provider")
                 command.add_argument("--command-json", required=True)
+            if family == "provider" and action in {"connect", "refresh", "model"}:
+                command.add_argument("provider", nargs="?" if action == "refresh" else None)
+            if family == "provider" and action == "connect":
+                command.add_argument("--path", dest="executable")
+            if family == "provider" and action == "model":
+                command.add_argument("tier", choices=("High", "Medium", "Low"))
+                command.add_argument("model")
+                command.add_argument("--reasoning-effort")
+            if family == "provider" and action == "operation":
+                command.add_argument("operation_id")
             if family == "update" and action in {"start", "status", "finish"}:
                 command.add_argument("--operation-id", required=action != "status")
             if family == "update" and action == "finish":

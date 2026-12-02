@@ -14,7 +14,7 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from corinthos._paths import windows_component_is_reserved
-from corinthos.runtime_gate import plain_path
+from corinthos.runtime_gate import MAX_INSTALLATION_MARKER, plain_path
 from corinthos.workspace import WORKSPACE_FORMAT
 
 MAX_MANIFEST = 4 * 1024 * 1024
@@ -208,7 +208,10 @@ def verify_payload(directory: Path, manifest):
         raise UpdateError("VERIFICATION_FAILED")
     try:
         release = strict_json(read_bounded(directory / "release-manifest.json"))
-        marker = strict_json(read_bounded(directory / "installation.json", 256 * 1024), 256 * 1024)
+        marker = strict_json(
+            read_bounded(directory / "installation.json", MAX_INSTALLATION_MARKER),
+            MAX_INSTALLATION_MARKER,
+        )
         if (
             release["product_version"] != manifest["version"]
             or release["python_package_version"] != manifest["version"]

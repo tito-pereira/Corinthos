@@ -13,3 +13,9 @@ The User is responsible for all final decisions.
 ## Autonomy
 - Execute tasks autonomously within the approved scope.
 - Make reasonable technical decisions without unnecessary approval requests.
+
+## Model Potency
+
+High:
+Medium:
+Low:

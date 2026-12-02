@@ -99,7 +99,7 @@ jobs:
         run: ${{ matrix.python }} -m pip check
       - name: Verify installed wheel and complete blueprint
         run: |
-          ${{ matrix.python }} -I -c "import sys; from pathlib import Path; import corinthos, corinthos.runtime, corinthos.application.sidecar; from importlib.resources import files; assert Path(corinthos.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); assert len(list(files('corinthos.resources').joinpath('blueprint/.agents/skills').iterdir())) == 17"
+          ${{ matrix.python }} -I -c "import sys; from pathlib import Path; import corinthos, corinthos.runtime, corinthos.application.sidecar; from importlib.resources import files; assert Path(corinthos.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); assert len(list(files('corinthos.resources').joinpath('blueprint/.agents/skills').iterdir())) == 21"
       - name: Verify replacement CLI
         run: |
           ${{ matrix.cli }} --version

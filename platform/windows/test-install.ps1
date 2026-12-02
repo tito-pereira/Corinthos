@@ -21,7 +21,7 @@ function Assert-Smoke([bool] $Condition, [string] $Message) {
 function Invoke-TestInstall([string] $Script, [string] $ExpectedError = '') {
     $lines = [Collections.Generic.List[string]]::new()
     $failure = ''
-    try { & $Script 6>&1 | ForEach-Object {
+    try { & $Script -Scope User 6>&1 | ForEach-Object {
         $line = $_.ToString()
         $lines.Add($line)
         Write-Host $line
@@ -172,6 +172,7 @@ $powerShell = Join-Path $PSHOME 'powershell.exe'
 $source = Join-Path $sandbox 'source checkout'
 $other = Join-Path $sandbox 'unrelated workspace'
 $originalLocal = $env:LOCALAPPDATA
+$originalHome = $env:CORINTHOS_HOME
 $originalProcessPath = $env:PATH
 $originalLocation = Get-Location
 $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
@@ -183,6 +184,7 @@ $pathFixture = '%SystemRoot%\System32;C:\corinthos-smoke-unrelated'
 $smokeComplete = $false
 try {
     $paths = Get-CorinthosPaths
+    $env:CORINTHOS_HOME = $paths.State
     [void] [IO.Directory]::CreateDirectory($other)
     & $git clone --no-local --no-hardlinks --quiet -- $repo $source
     Assert-Smoke ($LASTEXITCODE -eq 0) 'Could not create the isolated release candidate clone.'
@@ -239,6 +241,7 @@ try {
     }
     Assert-Smoke ($LASTEXITCODE -eq 2 -and ($errorOutput -join [Environment]::NewLine) -match 'unrecognized arguments') 'The command did not forward stderr and the CLI exit code.'
 
+    Initialize-SmokeProviderFixture $paths.Install (Join-Path $other 'Signed out project')
     $projects = @('Project A & notes', 'Project B')
     $identities = @()
     foreach ($name in $projects) {
@@ -258,7 +261,7 @@ try {
             (Get-FileHash -LiteralPath $marker).Hash -eq $markerHash -and
             [IO.File]::ReadAllText($notes) -ceq 'Preserve project content') 'Opening a compatible workspace changed project identity or existing files.'
         $skills = (& corinthos skill list --root $root) | ConvertFrom-Json
-        Assert-Smoke ($LASTEXITCODE -eq 0 -and @($skills.skills).Count -eq 17) 'The installed blueprint did not provide all 17 local skills.'
+        Assert-Smoke ($LASTEXITCODE -eq 0 -and @($skills.skills).Count -eq 21) 'The installed blueprint did not provide all 21 local skills.'
     }
     Assert-Smoke ($identities[0] -cne $identities[1]) 'Independent workspaces share an identity.'
     Set-Location -LiteralPath $other
@@ -403,6 +406,7 @@ try {
     finally {
         $key.Dispose()
         $env:LOCALAPPDATA = $originalLocal
+        $env:CORINTHOS_HOME = $originalHome
         $env:PATH = $originalProcessPath
         Set-Location -LiteralPath $originalLocation.Path
         try {

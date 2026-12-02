@@ -61,6 +61,12 @@ def configure_provider(provider, command):
 
 
 def command_for(provider):
+    from corinthos.provider_settings import PROVIDERS
+
+    if provider in PROVIDERS:
+        from corinthos.provider_service import require_access
+
+        return require_access(provider)["command"]
     command = _commands().get(provider)
     if command is None:
         raise IntegrityError("Configure this provider's executable and arguments first.")
