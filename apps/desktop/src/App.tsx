@@ -79,6 +79,11 @@ export function App() {
   const [summaryProject, setSummaryProject] = useState("");
   const [summaryOrigin, setSummaryOrigin] = useState<{project: ProjectRef; kind: "ideas" | "tasks"} | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [editingIdea, setEditingIdea] = useState(false);
+  const [ideaTitle, setIdeaTitle] = useState("");
+  const [ideaDescription, setIdeaDescription] = useState("");
+  const [savingIdea, setSavingIdea] = useState(false);
+  const ideaRequest = useRef(false);
   const [executionProject, setExecutionProject] = useState<ProjectRef | null>(null);
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
   const [discardTarget, setDiscardTarget] = useState<RunTarget | null>(null);
@@ -207,6 +212,7 @@ export function App() {
   function setModal(value: ModalState) {
     modalGeneration.current++;
     setSubmitting(false);
+    setEditingIdea(false); setIdeaTitle(""); setIdeaDescription("");
     if (value !== "slot" && value !== "create" && value !== "import") setSelectedSlot(undefined);
     setModalState(value);
   }
@@ -531,6 +537,23 @@ export function App() {
     try { const result = await bridge.summary(origin, kind); if (generation === modalGeneration.current) setSummary(result); }
     catch (failure) { if (generation === modalGeneration.current) setError(errorText(failure)); }
   }
+  async function saveIdea() {
+    if (!summaryOrigin || summaryOrigin.kind !== "ideas" || !ideaTitle.trim() || ideaRequest.current || !hasProjectAccess()) return;
+    const origin = summaryOrigin.project;
+    const generation = modalGeneration.current;
+    ideaRequest.current = true; setSavingIdea(true); setError("");
+    let saved = false;
+    try {
+      await bridge.addIdea(origin, ideaTitle.trim(), ideaDescription);
+      saved = true;
+      if (!mounted.current || generation !== modalGeneration.current) return;
+      setEditingIdea(false); setIdeaTitle(""); setIdeaDescription("");
+      const result = await bridge.summary(origin, "ideas");
+      if (mounted.current && generation === modalGeneration.current) setSummary(result);
+    } catch (failure) {
+      if (mounted.current && generation === modalGeneration.current) setError(saved ? `Idea saved, but the list could not be refreshed: ${errorText(failure)}` : errorText(failure));
+    } finally { ideaRequest.current = false; if (mounted.current) setSavingIdea(false); }
+  }
   async function openExecution() {
     if (!project || !hasProjectAccess()) return;
     const origin = project;
@@ -641,7 +664,7 @@ export function App() {
     </form>}
     {modal === "import" && <form onSubmit={event => {event.preventDefault(); void importProject();}}><p className="destination">Repository: <span>{importPath}</span></p><p>The repository stays in this folder. Corinthos stores project context and workflow history separately.</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} />{creationId && <p role="status">{operations[creationId]?.phase || "Importing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>Import selected project</button></div></form>}
     {modal === "update" && <ProductUpdate methods={backend?.connection === "ready" ? backend.handshake.methods : []} />}
-    {(modal === "ideas" || modal === "tasks") && <>{!summary && !error ? <p role="status">Reading current project content…</p> : summary?.empty ? <p className="empty">Nothing Yet</p> : <ul className="summary-list">{summary?.items.map((item,index) => <li key={index}>{item}</li>)}</ul>}{moreEntries}</>}
+    {(modal === "ideas" || modal === "tasks") && <>{editingIdea ? <form aria-label="Add a new idea" onSubmit={event => {event.preventDefault(); void saveIdea();}}><label htmlFor="idea-title">Title</label><input id="idea-title" value={ideaTitle} required maxLength={160} autoFocus disabled={savingIdea} onChange={event => setIdeaTitle(event.target.value)} /><label htmlFor="idea-description">Description</label><textarea id="idea-description" value={ideaDescription} maxLength={16000} disabled={savingIdea} onChange={event => setIdeaDescription(event.target.value)} /><div className="button-row"><button type="button" disabled={savingIdea} onClick={() => {setEditingIdea(false); setError("");}}>Cancel</button><button className="primary" disabled={savingIdea || !ideaTitle.trim() || !projectAccess}>{savingIdea ? "Saving…" : "Save Idea"}</button></div></form> : <>{!summary && !error ? <p role="status">Reading current project content…</p> : summary?.empty ? <p className="empty">Nothing Yet</p> : <ul className="summary-list">{summary?.items.map((item,index) => <li key={index}>{item}</li>)}</ul>}{moreEntries}{modal === "ideas" && <div className="button-row"><button type="button" disabled={!summary || loadingMore || savingIdea || !projectAccess} onClick={() => {setEditingIdea(true); setError("");}}>Add New Idea</button></div>}</>}</>}
     {modal === "execute" && <>{!summary && !error ? <p role="status">Reading implementation groups…</p> : summary && !summary.groups?.length && !moreEntries ? <p className="empty">Nothing Yet</p> : summary?.groups?.length ? <><p>Choose the groups to execute for {executionProject?.name}.</p><ul className="summary-list">{summary.groups.map(group => <li key={group.id}><label style={{display:"flex",alignItems:"center",gap:"0.7rem"}}><input style={{width:"auto"}} type="checkbox" checked={selectedGroups.includes(group.id)} onChange={event => setSelectedGroups(previous => event.target.checked ? [...previous, group.id] : previous.filter(id => id !== group.id))} />{group.title} · {group.status}</label></li>)}</ul>{!executionAllowed && <p>Provider allowance is exhausted or unavailable. Check Settings before executing groups.</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || selectedGroups.length === 0 || !provider || !executionAllowed} onClick={() => void executeTasks()}>Execute selected groups</button></div></> : summary && <p>No executable groups on this page.</p>}{moreEntries}</>}
     {modal === "discard" && discardTarget && <form onSubmit={event => {event.preventDefault(); void actOnRun(discardTarget, "discard", discardSummary);}}><p>Discard the isolated output for <strong>{discardTarget.project.name}</strong>. Existing project files are preserved.</p><label htmlFor="discard-summary">Retained outcome summary</label><textarea id="discard-summary" value={discardSummary} required maxLength={2048} onChange={event => setDiscardSummary(event.target.value)} /><div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary">Discard</button></div></form>}
   </Modal>}

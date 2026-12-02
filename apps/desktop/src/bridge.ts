@@ -139,6 +139,7 @@ export const bridge = {
   send: (conversation_id: string, message: string, provider: string) => gui<GuiOperation>("gui.conversation.send", { conversation_id, message, provider }),
   output: (conversation_id: string, run_id: string, cursor: number) => gui<{text: string; cursor: number; complete: boolean}>("gui.conversation.output", { conversation_id, run_id, cursor }),
   summary: (project: ProjectRef, kind: "ideas" | "tasks", cursor?: number) => gui<ProjectSummary>("gui.summary", { project, kind, ...(cursor === undefined ? {} : {cursor}) }),
+  addIdea: (project: ProjectRef, title: string, description = "") => gui<EngineIdea>("gui.idea.add", {project, title, description}),
   execute: (project: ProjectRef, provider: string, group_ids?: string[]) => gui<{empty: boolean; message?: string; operation?: GuiOperation}>("gui.execute", { project, provider, ...(group_ids === undefined ? {} : {group_ids}) }),
   run: (project: ProjectRef, run_id: string) => gui<RunStatus>("gui.run.get", { project, run_id }),
   runs: (project: ProjectRef) => gui<{runs: (RunStatus & {skill: string})[]}>("gui.runs", { project }),

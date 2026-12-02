@@ -1038,6 +1038,19 @@ def summary(project, kind, cursor=0):
     return read_summary(_project(project)["root"], kind, cursor)
 
 
+def add_idea(project, title, description=""):
+    from corinthos.engine.store import EngineStore
+
+    project = _project(project)
+    if not project.get("managed"):
+        raise IntegrityError("Add New Idea requires a managed project; import this project first.")
+    title = _text(title, "Idea title", 160).strip()
+    if not title:
+        raise IntegrityError("Enter an idea title.")
+    description = _text(description, "Idea description", 16000, empty=True)
+    return EngineStore(project["root"]).add("idea", title=title, description=description)
+
+
 def execute_tasks(project, provider, group_ids=None):
     from corinthos.gui_content import pending_groups
 

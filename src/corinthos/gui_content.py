@@ -361,17 +361,23 @@ def summary(root, kind, cursor=0):
                 for row in pending_groups(root)
             ]
     elif kind == "ideas":
-        rows = []
+        ideas, rows = [], []
         if managed:
             from corinthos.engine.store import EngineStore
 
+            store = EngineStore(root)
+            ideas = [
+                row["title"] + (": " + row["description"] if row["description"] else "")
+                for row in store.list("idea")
+            ]
             rows = [
                 row["title"] + (": " + row["description"] if row["description"] else "")
-                for row in EngineStore(root).list("decision")
+                for row in store.list("decision")
             ]
         if not rows:
             text = _read(root / "context/DECISIONS.md")
             rows = _ideas(text) if text else []
+        rows = ideas + rows
     else:
         raise IntegrityError("Select ideas or tasks for this project summary.")
     result = {"kind": kind, "empty": not rows, "items": [], "next_cursor": None, "truncated": False}

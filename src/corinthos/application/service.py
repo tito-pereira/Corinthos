@@ -112,6 +112,7 @@ OPERATIONS = {
     "gui.conversation.send": gui.conversation_send,
     "gui.conversation.output": gui.conversation_output,
     "gui.summary": gui.summary,
+    "gui.idea.add": gui.add_idea,
     "gui.execute": gui.execute_tasks,
     "gui.run.action": gui.run_action,
     "gui.run.get": gui.run_get,
@@ -134,6 +135,7 @@ def _admit(method, params):
         "gui.open",
         "gui.import",
         "gui.summary",
+        "gui.idea.add",
         "gui.execute",
         "gui.conversation.send",
     }

@@ -44,6 +44,67 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   await click(action);
 }
 describe("project GUI and Settings",()=>{
+  it("adds a new idea to the original project and refreshes its Idea List",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let saved=false;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.idea.add"){saved=true;return{ok:true,value:{id:"new-idea",title:args.params.title,description:args.params.description}};}
+      if(args?.method==="gui.summary" && args.params.kind==="ideas")return{ok:true,value:{kind:"ideas",empty:!saved,items:saved?["Ship capability: Owner description"]:[]}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Open project Project11");await click("Idea List");await click("Add New Idea");
+    const title=host.querySelector<HTMLInputElement>("#idea-title")!;
+    const description=host.querySelector<HTMLTextAreaElement>("#idea-description")!;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(title,"Ship capability");title.dispatchEvent(new Event("input",{bubbles:true}));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(description,"Owner description");description.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await click("Save Idea");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.idea.add",params:{project,title:"Ship capability",description:"Owner description"}});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Ship capability: Owner description");
+    expect(host.querySelector("#idea-title")).toBeNull();
+    expect(invoke.mock.calls.some(([,args])=>args?.method==="gui.execute" || args?.method==="gui.conversation.send")).toBe(false);
+  });
+  it("keeps a delayed idea save on its original project and prevents duplicate submission",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    const other={...project,root:"C:/Other",project_id:"other",name:"Other"};
+    let finish!:(value:unknown)=>void;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.idea.add")return new Promise(resolve=>{finish=resolve;});
+      if(args?.method==="gui.open" && args.params.path==="C:/Project10")return{ok:true,value:other};
+      if(args?.method==="gui.summary" && (args.params.project as typeof project)?.project_id==="other")return{ok:true,value:{kind:"ideas",empty:false,items:["Other project's idea"]}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Open project Project11");await click("Idea List");await click("Add New Idea");
+    const title=host.querySelector<HTMLInputElement>("#idea-title")!;
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(title,"Original idea");title.dispatchEvent(new Event("input",{bubbles:true}));});
+    await act(async()=>{
+      const form=host.querySelector<HTMLFormElement>("form[aria-label='Add a new idea']")!;
+      form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
+      form.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
+    });
+    expect(invoke.mock.calls.filter(([,args])=>args?.method==="gui.idea.add")).toHaveLength(1);
+    await click("Close dialog");await click("Main");
+    await act(async()=>{finish({ok:true,value:{id:"saved-original",title:"Original idea",description:""}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    expect(host.querySelector("[data-page=main]")).not.toBeNull();
+    await click("Open project Project10");await click("Idea List");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Other project's idea");
+    expect(host.querySelector("[role=dialog]")?.textContent).not.toContain("Original idea");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.idea.add",params:{project,title:"Original idea",description:""}});
+    expect((button("Add New Idea") as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("retains an idea draft when saving fails",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.idea.add"?{ok:false,error:"Project is busy"}:normalInvoke(command,args));
+    await render();await click("Open project Project11");await click("Idea List");await click("Add New Idea");
+    const title=host.querySelector<HTMLInputElement>("#idea-title")!;
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(title,"Retain this idea");title.dispatchEvent(new Event("input",{bubbles:true}));});
+    await click("Save Idea");
+    expect(host.querySelector<HTMLInputElement>("#idea-title")?.value).toBe("Retain this idea");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Project is busy");
+    expect((button("Save Idea") as HTMLButtonElement).disabled).toBe(false);
+  });
   it("keeps an execution dialog on its project when an earlier tile selection finishes",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finish!:(value:unknown)=>void;
