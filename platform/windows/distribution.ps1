@@ -155,9 +155,49 @@ function New-PrivateRuntimeCandidate([string] $Source, $Paths, [string] $Work, [
     return $candidate
 }
 
+function Add-CorinthosGitHubCLI([string] $Source, [string] $Candidate, $Paths, [string] $Work) {
+    $pinPath = Join-Path $Source 'platform\windows\github-cli.json'
+    Assert-PlainPath $pinPath
+    $pin = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
+    if ($pin.schema -ne 1 -or $pin.version -cnotmatch '^\d+\.\d+\.\d+$' -or
+        $pin.filename -cne "gh_$($pin.version)_windows_amd64.zip" -or
+        $pin.url -cne "https://github.com/cli/cli/releases/download/v$($pin.version)/$($pin.filename)") {
+        throw 'Invalid pinned GitHub CLI release.'
+    }
+    $archivePath = Get-PinnedArtifact $pin 'github.com' $Paths.Cache $Work 72 74
+    $destination = Join-Path $Candidate 'toolchains\github'
+    Assert-PlainPath $destination
+    [void] [IO.Directory]::CreateDirectory((Join-Path $destination 'bin'))
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
+    try {
+        foreach ($name in @('bin/gh.exe', 'LICENSE')) {
+            $entries = @($archive.Entries | Where-Object { $_.FullName -ceq $name })
+            if ($entries.Count -ne 1 -or $entries[0].Length -lt 1 -or $entries[0].Length -gt 128MB) {
+                throw 'The verified GitHub CLI archive has unexpected contents.'
+            }
+            $target = Join-Path $destination $name
+            Assert-PlainPath $target
+            $inputStream = $entries[0].Open()
+            try {
+                $outputStream = [IO.File]::Open($target, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
+            } finally { $inputStream.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    $executable = Join-Path $destination 'bin\gh.exe'
+    $version = @(& $executable --version 2>$null)
+    if ($LASTEXITCODE -ne 0 -or !$version.Count -or
+        $version[0] -cnotmatch ('^gh version ' + [regex]::Escape($pin.version) + '(\s|$)')) {
+        throw 'The pinned GitHub CLI failed its version check.'
+    }
+    [IO.File]::Copy($pinPath, (Join-Path $Candidate 'resources\github-cli.json'))
+}
+
 function New-InstallCandidate([string] $Source, $Paths, [string] $Work, [string] $Compiler) {
     $desktop = New-CorinthosDesktopBuild -Source $Source -Paths $Paths -Work $Work
     $candidate = New-PrivateRuntimeCandidate $desktop.SourceSnapshot $Paths $Work $Compiler
+    Add-CorinthosGitHubCLI $desktop.SourceSnapshot $candidate $Paths $Work
     Assert-PlainPath $desktop.Executable
     [IO.File]::Copy($desktop.Executable, (Join-Path $candidate 'bin\corinthos-desktop.exe'))
     [IO.File]::Copy($desktop.ManifestPath, (Join-Path $candidate 'resources\toolchain-artifacts.json'))
@@ -186,6 +226,10 @@ from corinthos.application import service
 from corinthos.engine.workflow import CoreEngine
 from langgraph.checkpoint.sqlite import SqliteSaver
 import graphify
+from graphify.extractors.sql import extract_sql
+sql_probe = extract_sql(Path('schema.sql'), content=b'CREATE TABLE corinthos_sql_health (id INTEGER PRIMARY KEY);')
+assert not sql_probe.get('error'), sql_probe.get('error')
+assert any(node.get('label') == 'corinthos_sql_health' for node in sql_probe['nodes'])
 assert platform.python_version() == '3.14.10' and sys.flags.isolated and sys.flags.no_site
 runtime = Path(sys.executable).resolve().parent
 app = runtime.parent / 'app'

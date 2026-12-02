@@ -69,6 +69,23 @@ def _walk_error(error):
     raise error
 
 
+def _check_sql_parser(sql_files, code_files):
+    if not sql_files:
+        return
+    try:
+        import tree_sitter_sql
+        from tree_sitter import Language, Parser
+
+        Parser(Language(tree_sitter_sql.language()))
+    except (ImportError, OSError, ValueError, TypeError, AttributeError) as error:
+        raise ToolingError(
+            f"SQL parser unavailable for {sql_files} SQL file(s) in {code_files} code file(s): "
+            f"tree_sitter_sql could not be loaded or initialized ({str(error)[:300]}). "
+            "Repair or update the Corinthos installation to restore SQL support. "
+            "No partial graph was published."
+        ) from error
+
+
 def _revision(root):
     git = root / ".git"
     try:
@@ -231,6 +248,19 @@ class GraphService:
         if code and not no_matches:
             detail = stderr_path.read_text(encoding="utf-8", errors="replace")[:1000]
             raise ToolingError(f"Graphify command failed with exit {code}: {detail}")
+        if arguments and arguments[0] in {"extract", "update"}:
+            warnings = [
+                line.strip()
+                for line in stderr_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                if "contributed nothing to the graph" in line
+                and any(cause in line for cause in ("dependency", "failed to load", "extractor"))
+            ]
+            if warnings:
+                raise ToolingError(
+                    "Graphify extraction has incomplete language coverage: "
+                    + " ".join(warnings)[:1400]
+                    + " No partial graph was published."
+                )
         return text, {
             "kind": "command-executed",
             "tool": "graphify",
@@ -270,17 +300,16 @@ class GraphService:
             previous = Path(current["graph_path"]) if current else None
             from graphify.detect import FileType, classify_file
 
-            code_found = False
+            code_files, sql_files = 0, 0
             for directory, folders, names in os.walk(self.worktree, onerror=_walk_error):
                 folders[:] = [name for name in folders if not _ignored(name)]
                 for name in names:
                     path = Path(directory) / name
                     if not _ignored(name) and classify_file(path) == FileType.CODE:
-                        code_found = True
-                        break
-                if code_found:
-                    break
-            no_code = not code_found
+                        code_files += 1
+                        sql_files += path.suffix.casefold() == ".sql"
+            _check_sql_parser(sql_files, code_files)
+            no_code = not code_files
             if (
                 not no_code
                 and previous is not None
@@ -340,6 +369,7 @@ class GraphService:
                 "build_receipt": receipt,
                 "index_status": "built",
                 "no_code": no_code,
+                "code_coverage": {"code_files": code_files, "sql_files": sql_files},
             }
             atomic_json(stage / "generation.json", snapshot)
             stage.rename(destination)
