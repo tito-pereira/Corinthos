@@ -127,12 +127,14 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
         </div>;
       })}
     </div>
-    <div className={styles.legend}><p id="atlas-instructions">Drag to explore <span>·</span> Scroll to zoom</p><p>{free ? `${free} open ${free === 1 ? "slot" : "slots"}` : "Atlas is full"} <span>·</span> Level {level} of {ATLAS_MAX_LEVEL}</p></div>
-    <div className={styles.controls} data-atlas-control aria-label="Atlas view controls">
-      <button type="button" aria-label="Zoom out" disabled={camera.zoom <= 0.45} onClick={() => zoomBy(1 / 1.2)}>−</button>
-      <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>
-      <button type="button" aria-label="Zoom in" disabled={camera.zoom >= 1.6} onClick={() => zoomBy(1.2)}>+</button>
-      <button type="button" aria-label="Recenter Atlas" title="Recenter Atlas" onClick={recenter}>⌖</button>
+    <div className={styles.viewTools}>
+      <div className={styles.legend} id="atlas-instructions"><p>Drag to explore</p><p>Scroll to zoom</p><p>{free ? `${free} open ${free === 1 ? "slot" : "slots"}` : "Atlas is full"}</p><p>Level {level} of {ATLAS_MAX_LEVEL}</p></div>
+      <div className={styles.controls} data-atlas-control aria-label="Atlas view controls">
+        <button type="button" aria-label="Zoom out" disabled={camera.zoom <= 0.45} onClick={() => zoomBy(1 / 1.2)}>−</button>
+        <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>
+        <button type="button" aria-label="Zoom in" disabled={camera.zoom >= 1.6} onClick={() => zoomBy(1.2)}>+</button>
+        <button type="button" aria-label="Recenter Atlas" title="Recenter Atlas" onClick={recenter}>⌖</button>
+      </div>
     </div>
   </div>;
 }

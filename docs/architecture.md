@@ -1,6 +1,6 @@
 ﻿# Implemented architecture
 
-The Python package contains a reusable internal workflow core alongside workspace, native-provider, continuity and installed-app Update components. `application/service.py` exposes shared operations; CLI and bounded JSON-RPC adapters call them. The Tauri shell owns transport, native folder/file selection, health and the separate Update finish handoff. React supplies Atlas, the isometric project world with Main/project conversation scopes and sidebar-free Definitions.
+The Python package contains a reusable internal workflow core alongside workspace, native-provider, continuity and installed-app Update components. `application/service.py` exposes shared operations; CLI and bounded JSON-RPC adapters call them. The Tauri shell owns transport, native folder/file selection, health and the separate Update finish handoff. React supplies Atlas, the isometric project world with Main/project conversation scopes and sidebar-free Settings.
 
 ## Internal workflow core
 

@@ -27,7 +27,7 @@ corinthos project retry --project-id PROJECT_ID
 corinthos project analyze --root MANAGED_PROJECT
 ```
 
-The standalone distribution supports the same `project` commands. [Managed projects](managed-projects.md) describes catalog/storage ownership, retained failures, model mappings and CI. Logical skill defaults are supplied; global SQLite settings supply concrete models. Configure provider access and tiers through the installed application's Definitions or full provider CLI before using project functions. A manual copy uses those same per-user settings and vendor-installed clients; provider state and credentials are not exported. See [provider setup](providers.md).
+The standalone distribution supports the same `project` commands. [Managed projects](managed-projects.md) describes catalog/storage ownership, retained failures, model mappings and CI. Logical skill defaults are supplied; global SQLite settings supply concrete models. Configure provider access and tiers through the installed application's Settings or full provider CLI before using project functions. A manual copy uses those same per-user settings and vendor-installed clients; provider state and credentials are not exported. See [provider setup](providers.md).
 
 The earlier engine initialization remains available for existing directory-based workflows. Use absolute paths and keep the IDs returned by each command:
 

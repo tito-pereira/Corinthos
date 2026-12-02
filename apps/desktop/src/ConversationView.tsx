@@ -47,7 +47,6 @@ export function ConversationView({
   }
 
   return <section className={`${styles.conversation} ${empty ? styles.empty : ""} ${compact ? styles.compact : ""}`} aria-label="Conversation">
-    {compact && <header className={styles.compactHeader}><h1>{title}</h1><button type="button" aria-expanded={expanded} aria-controls={transcriptId} onClick={()=>setExpanded(value=>!value)}>{expanded ? "Hide conversation" : "Show conversation"}</button></header>}
     <div id={transcriptId} className={empty ? styles.welcome : styles.body} hidden={compact && !expanded}>
       {!compact && <h1 className={empty ? styles.title : styles.visuallyHidden}>{title}</h1>}
       {!empty && <div className={styles.messages} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={busy}>
@@ -70,7 +69,11 @@ export function ConversationView({
     <div className={styles.dock}>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {actions && <div className={styles.actions} aria-label="Run actions">{actions}</div>}
-      {toolbar && <div className={styles.toolbar}>{toolbar}</div>}
+      {compact ? <header className={styles.compactToolbar}>
+        <div className={styles.toolbar}>{toolbar}</div>
+        <h1 title={title}>{title}</h1>
+        <button type="button" aria-expanded={expanded} aria-controls={transcriptId} onClick={()=>setExpanded(value=>!value)}>{expanded ? "Hide conversation" : "Show conversation"}</button>
+      </header> : toolbar && <div className={styles.toolbar}>{toolbar}</div>}
       <form className={styles.composer} aria-label="Send a message" onSubmit={event => { event.preventDefault(); send(); }}>
         <label className={styles.visuallyHidden} htmlFor={`${helpId}-message`}>Message</label>
         <textarea

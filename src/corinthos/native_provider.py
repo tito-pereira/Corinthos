@@ -87,7 +87,7 @@ class NativeProvider:
         provider = cls(name, timeout=timeout)
         selection = ProviderSettings().resolve_tier(name, tier)
         if not selection or not selection["model"]:
-            raise IntegrityError(f"Select a {tier} model in Definitions before execution.")
+            raise IntegrityError(f"Select a {tier} model in Settings before execution.")
         return {**provider.capture_data, "tier": tier}
 
     @classmethod

@@ -10,17 +10,17 @@ interface DefinitionsProps {
   operation?: GuiOperation; saving: boolean; error?: string;
   onSelect: (provider: string) => void; onConnect: () => void; onRefresh: () => void;
   onDisconnect: () => void; onSelectPath: () => void; onCancel: () => void;
-  onModel: (tier: ModelTier, model: string) => void; onBack: () => void; onUpdate: () => void;
+  onModel: (tier: ModelTier, model: string) => void; onBack: () => void;
 }
 
-export function Definitions({settings,provider,ready,operation,saving,error,onSelect,onConnect,onRefresh,onDisconnect,onSelectPath,onCancel,onModel,onBack,onUpdate}: DefinitionsProps) {
+export function Definitions({settings,provider,ready,operation,saving,error,onSelect,onConnect,onRefresh,onDisconnect,onSelectPath,onCancel,onModel,onBack}: DefinitionsProps) {
   const [darkMode,setDarkMode] = useState(false);
   const current = settings?.selected_provider === provider ? settings : null;
   const pending = operation?.status === "STARTING" || operation?.status === "RUNNING";
   const modelSettings = current && (current.account.state === "paid" || current.account.state === "ineligible") ? current : null;
   const installed = settings?.providers.find(item=>item.provider===provider);
   return <section className="definitions" aria-labelledby="definitions-title">
-    <header className="definitions-header"><button onClick={onBack}>Back</button><h1 id="definitions-title">Definitions</h1><button onClick={onUpdate}>Update</button></header>
+    <header className="definitions-header"><button onClick={onBack}>Back</button><h1 id="definitions-title">Settings</h1></header>
     {error && <p role="alert">{error}</p>}
     <section className="definition-section" aria-labelledby="language-title"><h2 id="language-title">Language</h2></section>
     <section className="definition-section dark-mode-option" aria-labelledby="dark-mode-title"><h2 id="dark-mode-title">Dark Mode</h2><label><input role="switch" type="checkbox" aria-label="Dark Mode" checked={darkMode} onChange={event=>setDarkMode(event.target.checked)}/><span>{darkMode?"On":"Off"}</span></label></section>

@@ -43,7 +43,7 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   expect(host.querySelector("[role=dialog]")?.textContent).toContain("Add a project");
   await click(action);
 }
-describe("project GUI and Definitions",()=>{
+describe("project GUI and Settings",()=>{
   it("keeps an execution dialog on its project when an earlier tile selection finishes",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finish!:(value:unknown)=>void;
@@ -83,21 +83,29 @@ describe("project GUI and Definitions",()=>{
     });
     await render();await click("Open project Project11");await click("Show conversation");
     expect(host.querySelector("[role=log]")?.textContent).toContain("Private project context");
-    await click("Definitions");await click("Disconnect");await click("Back");
+    await click("Settings");await click("Disconnect");await click("Back");
     expect(host.textContent).not.toContain("Private project context");
     expect(host.querySelector("[role=log]")).toBeNull();
     expect(button("Cancel run").disabled).toBe(false);
   });
   it("selects a project tile in place and switches its conversation scope",async()=>{
     await render();
+    await click("Show conversation");
+    await act(async()=>{const textarea=host.querySelector<HTMLTextAreaElement>("textarea")!;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(textarea,"Main draft");textarea.dispatchEvent(new Event("input",{bubbles:true}));});
     await click("Open project Project11");
     expect(host.querySelector("[data-page=project]")).not.toBeNull();
+    expect(host.querySelector("h1")?.textContent).toBe('"Fixture" project chat');
+    expect(button("Show conversation").getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("");
     expect(host.querySelector("[aria-label='Atlas project world']")).not.toBeNull();
     expect(host.querySelector(".project-actions")?.textContent).toContain("Idea List");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Project11"}});
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project}});
+    await click("Show conversation");
     await click("Main");
     expect(host.querySelector("[data-page=main]")).not.toBeNull();
+    expect(host.querySelector("h1")?.textContent).toBe("Main Corinthos chat");
+    expect(button("Show conversation").getAttribute("aria-expanded")).toBe("false");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
   });
   it("retains the clicked cell through the creation chooser and form",async()=>{
@@ -138,44 +146,48 @@ describe("project GUI and Definitions",()=>{
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import")).toBe(false);
   });
   it("opens Main without project work and anchors Update",async()=>{
-    await render();expect(host.textContent).toContain("Welcome to Corinthos");expect(host.querySelector(".atlas-footer")?.textContent).toContain("Update");
+    await render();
+    expect(host.querySelectorAll("h1")).toHaveLength(1);
+    expect(host.querySelector("h1")?.textContent).toBe("Main Corinthos chat");
+    expect(host.querySelector(".atlas-header")?.textContent).toBe("");
+    expect(Array.from(host.querySelectorAll(".atlas-footer button")).map(node=>node.textContent?.trim())).toEqual(["Update","Settings"]);
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
     expect(invoke.mock.calls.some(call=>["skill.run","gui.execute","gui.create"].includes(call[1]?.method))).toBe(false);
   });
-  it("keeps Definitions open when initial provider settings arrive and initializes Main on Back",async()=>{
+  it("keeps Settings open when initial provider settings arrive and initializes Main on Back",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finish!:(value:unknown)=>void;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.providers.get"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
-    await render();expect(button("Definitions").disabled).toBe(false);await click("Definitions");
+    await render();expect(button("Settings").disabled).toBe(false);await click("Settings");
     await act(async()=>{finish({ok:true,value:settings});await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelector("[data-page=definitions]")).not.toBeNull();
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("codex");
     expect(button("Disconnect").disabled).toBe(false);
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.conversation.open")).toBe(false);
     await click("Back");
-    expect(host.textContent).toContain("Welcome to Corinthos");
+    expect(host.textContent).toContain("Main Corinthos chat");
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
   });
-  it("keeps a provider choice and Definitions when startup settings are superseded",async()=>{
+  it("keeps a provider choice and Settings when startup settings are superseded",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finish!:(value:unknown)=>void;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.providers.get"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
-    await render();await click("Definitions");
+    await render();await click("Settings");
     await act(async()=>{const select=host.querySelector<HTMLSelectElement>("#definition-provider")!;select.value="gemini";select.dispatchEvent(new Event("change",{bubbles:true}));});
     await act(async()=>{finish({ok:true,value:settings});await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelector("[data-page=definitions]")).not.toBeNull();
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("gemini");
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.conversation.open")).toBe(false);
     await click("Back");
-    expect(host.textContent).toContain("Welcome to Corinthos");
+    expect(host.textContent).toContain("Main Corinthos chat");
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(true);
   });
-  it("keeps Definitions open when startup project discovery finishes",async()=>{
+  it("keeps Settings open when startup project discovery finishes",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finish!:(value:unknown)=>void;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.atlas"?new Promise(resolve=>{finish=resolve;}):normalInvoke(command,args));
-    await render();await click("Definitions");
+    await render();await click("Settings");
     await act(async()=>{finish({ok:true,value:{base:"C:/Projects",projects:[]}});await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelector("[data-page=definitions]")).not.toBeNull();
     await click("Back");
@@ -188,7 +200,7 @@ describe("project GUI and Definitions",()=>{
   it("retains every Atlas project beyond ten and opens the containing project",async()=>{
     await render();await click("Resume Project");expect(host.querySelectorAll(".recents button")).toHaveLength(13);await click("... Choose Other");
     expect(invoke).toHaveBeenCalledWith("select_project_directory");expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Fixture/repo"}});
-    expect(host.textContent).toContain("This is the Fixture project page");
+    expect(host.textContent).toContain("\"Fixture\" project chat");
   });
   it("reads summaries without dispatch and uses exact empty/task states",async()=>{
     await render();await click("Resume Project");await click("... Choose Other");await click("Idea List");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
@@ -198,15 +210,17 @@ describe("project GUI and Definitions",()=>{
     await click("Execute Task");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
   });
-  it("locks project actions without verified paid access and keeps Definitions and Update available",async()=>{
+  it("locks project actions without verified paid access and keeps Settings and Update available",async()=>{
     settings={...settings,preferred_provider:null,selected_provider:null,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"unknown",reason:"Verify your subscription."}};
     await render();
     expect(host.querySelector<HTMLButtonElement>("[aria-label^=\"Open slot \"]")?.disabled).toBe(true);
     expect(button("Resume Project").disabled).toBe(true);
     expect(host.querySelector(".slot-options")).toBeNull();
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.atlas")).toBe(false);
-    await click("Definitions");
+    await click("Settings");
     expect(host.querySelector(".sidebar")).toBeNull();
+    expect(host.querySelector(".definitions-header h1")?.textContent).toBe("Settings");
+    expect(Array.from(host.querySelectorAll("button")).filter(node=>node.textContent==="Update")).toHaveLength(1);
     expect(host.textContent).toContain("Language");
     expect(host.textContent).toContain("Dark Mode");
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("");
@@ -222,7 +236,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.provider.refresh")return{ok:true,value:{operation_id:"refresh-op",kind:"provider",status:"RUNNING",phase:"Verifying provider",project:null,run:null}};
       return normalInvoke(command,args);
     });
-    await render();await click("Definitions");
+    await render();await click("Settings");
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("codex");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.provider.refresh",params:{provider:"codex"}});
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.provider.connect")).toBe(false);
@@ -236,7 +250,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"old-provider",kind:"provider",status:"CANCELLED",phase:"Cancelled",project:null,run:null}};
       return normalInvoke(command,args);
     });
-    await render();await click("Definitions");await click("Connect");
+    await render();await click("Settings");await click("Connect");
     await act(async()=>{const select=host.querySelector<HTMLSelectElement>("#definition-provider")!;select.value="gemini";select.dispatchEvent(new Event("change",{bubbles:true}));});
     await act(async()=>{finish({ok:true,value:{operation_id:"old-provider",kind:"provider",status:"RUNNING",phase:"Connecting Codex",project:null,run:null}});await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("gemini");
@@ -251,7 +265,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"restored-provider",kind:"provider",status:"CANCELLED",phase:"Cancelled",project:null,run:null}};
       return normalInvoke(command,args);
     });
-    await render();await click("Definitions");
+    await render();await click("Settings");
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("codex");
     expect(host.textContent).toContain("Complete native sign-in");
     expect(invoke.mock.calls.some(call=>["gui.provider.connect","gui.provider.refresh"].includes(call[1]?.method))).toBe(false);
@@ -266,10 +280,10 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.run.action")return{ok:true,value:{operation_id:"cancel-op",kind:"action",status:"RUNNING",phase:"Cancelling",project,run:{run_id:"owned-run",project_id:project.project_id,engine:true}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Definitions");await click("Disconnect");await click("Back");
+    await render();await click("Resume Project");await click("... Choose Other");await click("Settings");await click("Disconnect");await click("Back");
     expect(host.textContent).toContain("Project access is locked");expect(button("Cancel run").disabled).toBe(false);
     await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
-    expect(host.textContent).toContain("Welcome to Corinthos");expect(button("Cancel run").disabled).toBe(false);
+    expect(host.textContent).toContain("Main Corinthos chat");expect(button("Cancel run").disabled).toBe(false);
     await click("Cancel run");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.run.action",params:{project,run_id:"owned-run",action:"cancel",summary:""}});
     expect(button("Resume Project").disabled).toBe(true);
@@ -285,7 +299,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.operation.cancel")return{ok:true,value:{...operation,status:"CANCELLED",phase:"Cancelled"}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Definitions");await click("Disconnect");await click("Back");
+    await render();await click("Resume Project");await click("... Choose Other");await click("Settings");await click("Disconnect");await click("Back");
     expect(host.textContent).toContain("Project access is locked");
     if(onMain)await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelectorAll(".run-card")).toHaveLength(1);
@@ -305,7 +319,7 @@ describe("project GUI and Definitions",()=>{
       if(args?.method==="gui.provider.disconnect")return{ok:true,value:{...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"signed_out",expires_at:null,reason:"Reconnect provider"}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Definitions");await click("Disconnect");await click("Back");
+    await render();await click("Resume Project");await click("... Choose Other");await click("Settings");await click("Disconnect");await click("Back");
     await act(async()=>{failed=true;await new Promise(resolve=>setTimeout(resolve,500));});
     expect(host.querySelector(".run-card [role=status]")?.textContent).toContain("FAILED");
     expect(host.querySelector(".run-card [role=alert]")?.textContent).toContain("Verification failed before dispatch");
@@ -342,7 +356,7 @@ describe("project GUI and Definitions",()=>{
     await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
     await act(async()=>host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!.click());await click("Execute selected groups");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"codex",group_ids:["first"]}});
-    await click("Definitions");await click("Disconnect");await click("Back");
+    await click("Settings");await click("Disconnect");await click("Back");
     expect(host.textContent).toContain("Project access is locked");expect(host.querySelector(".run-card")?.textContent).toContain("Task operation");
     await click("Cancel operation");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.operation.cancel",params:{operation_id:operation.operation_id}});
@@ -436,7 +450,7 @@ describe("project GUI and Definitions",()=>{
     await click("Retry import");await click("Update");
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
-    expect(host.textContent).toContain("Welcome to Corinthos");
+    expect(host.textContent).toContain("Main Corinthos chat");
   });
   it.each(["create","import"])("cancels a delayed %s start from its closed dialog",async(kind)=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -565,7 +579,7 @@ describe("project GUI and Definitions",()=>{
     if(switchPage)await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();});
     await act(async()=>{finishOutput({text:"finished reply",cursor:14,complete:true});await new Promise(resolve=>setTimeout(resolve,0));});
     if(switchPage){
-      expect(host.textContent).toContain("Welcome to Corinthos");expect(host.textContent).not.toContain("finished reply");
+      expect(host.textContent).toContain("Main Corinthos chat");expect(host.textContent).not.toContain("finished reply");
       await click("Resume Project");await click("... Choose Other");
     }
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);

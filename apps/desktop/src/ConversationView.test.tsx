@@ -15,7 +15,7 @@ async function render(props: Partial<ConversationViewProps> = {}) {
   mounted.push({ root, host });
   const onSend = props.onSend ?? vi.fn();
   await act(async () => root.render(<ConversationView
-    title="Welcome to Corinthos" messages={[]} busy={false} {...props} onSend={onSend}
+    title="Main Corinthos chat" messages={[]} busy={false} {...props} onSend={onSend}
   />));
   return { host, root, onSend };
 }
@@ -37,12 +37,12 @@ afterEach(async () => {
   environment.IS_REACT_ACT_ENVIRONMENT = false;
 });
 
-it("shows the provided welcome and an accessible usable composer with caller controls", async () => {
+it("shows the provided title and an accessible usable composer with caller controls", async () => {
   const { host, onSend } = await render({
     toolbar: <label>Provider<select aria-label="Provider"><option>Local provider</option></select></label>,
     actions: <button type="button">Apply Changes to Project A</button>,
   });
-  expect(host.querySelector("h1")!.textContent).toBe("Welcome to Corinthos");
+  expect(host.querySelector("h1")!.textContent).toBe("Main Corinthos chat");
   expect(host.querySelector("label[for]")!.textContent).toBe("Message");
   expect(host.querySelector("textarea")!.placeholder).toBe("Ask Corinthos…");
   expect(host.querySelector("textarea")!.maxLength).toBe(4096);
@@ -56,9 +56,11 @@ it("shows the provided welcome and an accessible usable composer with caller con
 });
 
 it("keeps compact chat docked with a collapsible transcript and expands after sending", async () => {
-  const { host, onSend } = await render({compact:true,messages:[{role:"assistant",text:"Retained project answer"}]});
+  const { host, onSend } = await render({compact:true,toolbar:<span>Codex</span>,messages:[{role:"assistant",text:"Retained project answer"}]});
   const toggle=Array.from(host.querySelectorAll("button")).find(node=>node.textContent==="Show conversation")!;
   const transcript=host.querySelector<HTMLElement>(`#${CSS.escape(toggle.getAttribute("aria-controls")!)}`)!;
+  expect(host.querySelectorAll("h1")).toHaveLength(1);
+  expect(toggle.closest("header")?.textContent).toBe("CodexMain Corinthos chatShow conversation");
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(transcript.hidden).toBe(true);
   await act(async()=>toggle.click());
@@ -103,7 +105,7 @@ it("keeps busy cancellation and provider failures visible without sending again"
 
 it("renders message text safely with role, status, error and truncation observations", async () => {
   const { host } = await render({
-    title: "This is the Atlas project page",
+    title: '"Atlas" project chat',
     messages: [
       { role: "user", text: "Inspect <script>unsafe()</script>" },
       { role: "assistant", text: "Observed response\nSecond line", status: "FAILED", error: "Process stopped", truncated: true },

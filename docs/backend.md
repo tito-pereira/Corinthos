@@ -39,13 +39,13 @@ Runs observe `STARTING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `INTER
 
 Health mode exposes only handshake/version/shutdown and bypasses ordinary project/provider/runtime construction. Protocol 1 retains only the core method names; replacement project result shapes are not the deleted Engine schemas. The GUI binds only the advertised replacement operations; removed Engine result schemas are not reused.
 
-The native `workspace_request` allowlist admits the replacement operations and rejects removed Engine names. `update.finish` remains available only through its separate origin-checked native handoff. Main, Project and Definitions use the `gui.*` interactions below and the retained Update operations.
+The native `workspace_request` allowlist admits the replacement operations and rejects removed Engine names. `update.finish` remains available only through its separate origin-checked native handoff. Main, Project and Settings use the `gui.*` interactions below and the retained Update operations.
 
 ## Native provider settings
 
 `gui.providers.get` returns provider discovery, preferred/selected identity, connection generation, independent account/project/dispatch permissions, available models, SQLite tiers and reported usage windows. `gui.provider.connect` and `gui.provider.refresh` return owned asynchronous operations; use existing operation status/cancel calls. `gui.provider.disconnect` is local, and `gui.provider.models.set` validates model/effort against the current catalog and connection generation. An optional active operation ID restores pending sign-in after reconnect.
 
-The shared Python admission policy covers public GUI, CLI, RPC and raw-command entry points. Native model work rechecks account freshness, allowance and captured provider/model binding before dispatch. Ordinary account refresh preserves unchanged connection identity; known authentication changes and failures invalidate proof. Health/version, Definitions, Update and already-owned status/cancellation remain available while projects are locked. See [provider policy](providers.md).
+The shared Python admission policy covers public GUI, CLI, RPC and raw-command entry points. Native model work rechecks account freshness, allowance and captured provider/model binding before dispatch. Ordinary account refresh preserves unchanged connection identity; known authentication changes and failures invalidate proof. Health/version, Settings, Update and already-owned status/cancellation remain available while projects are locked. See [provider policy](providers.md).
 
 
 ## Desktop interactions

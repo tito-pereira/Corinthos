@@ -1,14 +1,14 @@
-# Providers and Definitions
+# Providers and Settings
 
-Open **Definitions** to connect Claude, Codex, Gemini or Grok. First launch has no selected provider. A successful connection becomes the preferred selection for later sessions; remembering it does not replace account verification.
+Open **Settings** to connect Claude, Codex, Gemini or Grok. First launch has no selected provider. A successful connection becomes the preferred selection for later sessions; remembering it does not replace account verification.
 
 Corinthos discovers installed native clients and public npm entrypoints. **Select Path** is a fallback for an installation it cannot find. JavaScript clients require Node.js. Shell command wrappers are not executed. Sign-in remains in the provider's own client/browser flow; Corinthos does not collect passwords or copy credentials.
 
-Definitions also contains a blank Language section and an inert Dark Mode switch. There is no settings sidebar. Main and Project retain their existing navigation.
+Settings also contains a blank Language section and an inert Dark Mode switch. There is no settings sidebar. Main and Project retain their existing navigation.
 
 ## Accounts and access
 
-A current eligible paid subscription enables project access. Free, signed-out, unsupported and unverifiable account states stay distinct. Verification expires after five minutes and refreshes before new work; a failed refresh locks new project access. Definitions, reconnect, Update, owned-operation status and cancellation remain available. Existing project data and reports are preserved.
+A current eligible paid subscription enables project access. Free, signed-out, unsupported and unverifiable account states stay distinct. Verification expires after five minutes and refreshes before new work; a failed refresh locks new project access. Settings, reconnect, Update, owned-operation status and cancellation remain available. Existing project data and reports are preserved.
 
 API-key billing alone does not establish a subscription. Unknown plan names remain unverified. A paid account with exhausted allowance remains paid, while affected new model calls are blocked. A missing model catalog does not erase otherwise valid account proof; model execution still requires a valid selection.
 
@@ -16,7 +16,7 @@ API-key billing alone does not establish a subscription. Unknown plan names rema
 
 Choose High, Medium and Low from the connected account's available models. Recommendations are labeled `(recommended)`. More than one tier may use the same model, and unfamiliar catalogs use the provider default without an invented capability ranking.
 
-The global `state/corinthos.sqlite3` settings are the sole authority for concrete model selection. Skills retain logical `Model Potency:` declarations. Project AGENTS.md/CLAUDE.md content remains context; their model mapping fields do not override Definitions. Python sends the selected model and any separately supported reasoning effort to the native client.
+The global `state/corinthos.sqlite3` settings are the sole authority for concrete model selection. Skills retain logical `Model Potency:` declarations. Project AGENTS.md/CLAUDE.md content remains context; their model mapping fields do not override Settings. Python sends the selected model and any separately supported reasoning effort to the native client.
 
 Admitted work keeps its provider, account connection and model choices. Changes cannot silently retarget queued or running work; a conflicting subsequent dispatch stops with a retained error.
 

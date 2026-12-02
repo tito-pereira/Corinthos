@@ -48,13 +48,14 @@
 .readout { position: absolute; top: 20px; right: 28px; display: grid; gap: 6px; text-align: right; z-index: 1; pointer-events: none; }
 .readout span { font-size: 10px; text-transform: uppercase; letter-spacing: .13em; color: #8a8a8a; }
 .readout strong { font-size: 12px; font-variant-numeric: tabular-nums; color: #515151; font-weight: 500; }
-.legend { position: absolute; bottom: 20px; left: 28px; pointer-events: none; z-index: 1; }
-.legend p { margin: 3px 0; color: #777; font-size: 10px; line-height: 1.5; letter-spacing: .01em; }
-.legend span { margin: 0 6px; color: #aaa; }
-.controls { position: absolute; right: 28px; bottom: 22px; display: flex; align-items: center; gap: 2px; padding: 4px; background: #ffffffeb; border: 1px solid #e5e5e5; border-radius: 12px; box-shadow: 0 3px 14px #00000005; z-index: 2; cursor: default; }
+.viewTools { position: absolute; bottom: 22px; left: 28px; display: grid; justify-items: start; gap: 8px; pointer-events: none; z-index: 2; }
+.legend { display: grid; gap: 3px; }
+.legend p { margin: 0; color: #777; font-size: 10px; line-height: 1.5; letter-spacing: .01em; }
+.controls { display: flex; align-items: center; gap: 2px; padding: 4px; background: #ffffffeb; border: 1px solid #e5e5e5; border-radius: 12px; box-shadow: 0 3px 14px #00000005; cursor: default; pointer-events: auto; }
 .controls button { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #444; font-size: 18px; }
 .controls button:hover:not(:disabled) { background: #f0f0f0; }
 .controls button:disabled { opacity: .3; }
 .controls output { min-width: 42px; text-align: center; color: #666; font-size: 10px; font-variant-numeric: tabular-nums; }
-@media (max-width: 680px) { .readout { top: 12px; right: 16px; } .controls { right: 14px; bottom: 14px; } .legend { left: 16px; bottom: 14px; } .legend p:first-child { display: none; } }
+@media (max-width: 680px) { .readout { top: 12px; right: 16px; } .viewTools { left: 16px; bottom: 14px; } }
+@media (max-width: 620px) and (max-height: 520px) { .viewTools { bottom: 10px; gap: 4px; } .legend { gap: 0; } .legend p { line-height: 1.2; } }
 @media (prefers-reduced-motion: reduce) { .tile img { transition: none; } .hit:hover:not(:disabled) + img, .selected img { transform: none; } }
