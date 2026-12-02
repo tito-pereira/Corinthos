@@ -42,6 +42,7 @@ function Modal({ title, children, onClose }: { title: string; children: ReactNod
 }
 
 export function App() {
+  const atlasShell = useRef<HTMLDivElement>(null);
   const [backend, setBackend] = useState<BackendSnapshot | null>(null);
   const [project, setProject] = useState<ProjectRef | null>(null);
   const [providerSettings, setProviderSettings] = useState<ProviderSettingsSnapshot | null>(null);
@@ -100,6 +101,34 @@ export function App() {
     return Boolean(value.settings?.project_access && value.provider===value.settings.selected_provider && !value.checking && (value.settings.account.expires_at===null || Date.now()/1000<value.settings.account.expires_at));
   }
   const projectAccess=ready && hasProjectAccess();
+  useEffect(() => {
+    const shell = atlasShell.current;
+    const scene = shell?.querySelector<HTMLElement>(".atlas-scene");
+    const dock = shell?.querySelector<HTMLElement>(".atlas-chat-dock");
+    if (!shell) return;
+    function clear() {
+      shell!.style.removeProperty("--atlas-tools-clearance");
+      shell!.style.removeProperty("--atlas-footer-bottom");
+    }
+    if (!scene || !dock) { clear(); return; }
+    function alignControls() {
+      const toolbar = dock!.querySelector<HTMLElement>("[data-composer-toolbar]");
+      const composer = dock!.querySelector<HTMLElement>("form[aria-label='Send a message']");
+      if (!toolbar || !composer) { clear(); return; }
+      const sceneBottom = scene!.getBoundingClientRect().bottom;
+      const toolbarTop = toolbar.getBoundingClientRect().top;
+      const shellBottom = shell!.getBoundingClientRect().bottom;
+      const composerBottom = composer.getBoundingClientRect().bottom;
+      if (!sceneBottom || !toolbarTop || !shellBottom || !composerBottom) return;
+      shell!.style.setProperty("--atlas-tools-clearance", `${Math.max(0, Math.ceil(sceneBottom - toolbarTop + 12))}px`);
+      shell!.style.setProperty("--atlas-footer-bottom", `${Math.max(0, Math.ceil(shellBottom - composerBottom))}px`);
+    }
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(alignControls);
+    observer?.observe(scene); observer?.observe(dock);
+    window.addEventListener("resize", alignControls);
+    alignControls();
+    return () => { observer?.disconnect(); window.removeEventListener("resize", alignControls); };
+  }, [showDefinitions, currentConversation, projectAccess]);
   const executionAllowed=projectAccess && Boolean(providerSettings?.execution_allowed);
   const providerOperation=operations[providerOperationId];
   const providerPending=providerRequesting || active(providerOperation?.status);
@@ -575,7 +604,7 @@ export function App() {
       </>}</div></section>;
   })}</div>;
 
-  return <><div className="app-shell" inert={modal !== null} data-gui-ready={ready ? "true" : "false"} data-page={showDefinitions ? "definitions" : project ? "project" : "main"}>
+  return <><div ref={atlasShell} className="app-shell" inert={modal !== null} data-gui-ready={ready ? "true" : "false"} data-page={showDefinitions ? "definitions" : project ? "project" : "main"}>
     <header className="atlas-header"><button className="brand" aria-label="Main page" onClick={goMain}><img src={reference} alt="Corinthos" /></button></header>
     <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))}/> : <>
       <div className="atlas-scene"><AtlasCanvas projects={recent} selectedProjectId={project?.project_id || null} disabled={!projectAccess} onSelectMain={goMain} onSelectProject={selected => void resume(selected)} onSelectSlot={chooseSlot}/></div>
@@ -597,7 +626,7 @@ export function App() {
       <div className="atlas-chat-dock">{project && !projectAccess ? actions : <ConversationView compact key={currentConversation || scope.current} title={project ? `"${project.name}" project chat` : "Main Corinthos chat"} messages={conversation?.messages || []} busy={busy || !ready || !conversation || !executionAllowed} error={conversation?.omitted ? "Older messages were omitted from this bounded view." : undefined} onSend={message => void send(message)} onCancel={currentOperation ? () => void bridge.cancelOperation(currentOperation).then(rememberOperation).catch(failure => setError(errorText(failure))) : undefined} toolbar={toolbar} actions={actions}/>}</div>
     </>}
     </main>
-    <footer className="atlas-footer"><button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button><button className="definitions-icon" aria-label="Settings" title="Settings" onClick={openDefinitions} disabled={!ready}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m9 3-.8 2.5-2.6.7-2 2 1.1 2.4-.7 2.7 1.2 2.4 2.6.4 1.6 2.1 2.7-.2 2.2 1.4 2.3-1.3.8-2.5 2.6-.7 1-2.5-1.4-2.2.2-2.7-2.1-1.6-.4-2.6-2.4-1.2-2.7.7L10.9 3Z"/><circle cx="12" cy="11" r="3"/></svg><span className="visually-hidden">Settings</span></button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Local" : "Connecting"}</small></footer>
+    {!showDefinitions && <footer className="atlas-footer"><button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button><button className="definitions-icon" aria-label="Settings" title="Settings" onClick={openDefinitions} disabled={!ready}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m9 3-.8 2.5-2.6.7-2 2 1.1 2.4-.7 2.7 1.2 2.4 2.6.4 1.6 2.1 2.7-.2 2.2 1.4 2.3-1.3.8-2.5 2.6-.7 1-2.5-1.4-2.2.2-2.7-2.1-1.6-.4-2.6-2.4-1.2-2.7.7L10.9 3Z"/><circle cx="12" cy="11" r="3"/></svg><span className="visually-hidden">Settings</span></button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Local" : "Connecting"}</small></footer>}
   </div>
   {modal && <Modal title={modal === "slot" ? "Add a project" : modal === "create" ? "Create Project" : modal === "import" ? "Import Project" : modal === "execute" ? `Execute Task — ${summaryProject}` : modal === "update" ? "Update Corinthos" : modal === "discard" ? "Discard isolated run" : `${modal === "ideas" ? "Idea List" : "Task List"} — ${summaryProject}`} onClose={() => void closeModal()}>
     {error && <p role="alert">{error}</p>}

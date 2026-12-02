@@ -1,10 +1,10 @@
 ﻿# Desktop guide
 
-Corinthos uses Atlas as its desktop identity: a white and grayscale isometric world built from the supplied Central Tile, Project Tile, Open Slot and wordmark artwork. The central temple selects Main, while a project tile selects that project's actions and conversation. The bottom conversation dock has one centered heading, `Main Corinthos chat` or `"X" project chat`, on the provider row, with the transcript toggle at the right. Settings is the bottom-left icon; it contains blank Language, an inert Dark Mode switch and Providers. Update is stacked above Settings on every page.
+Corinthos uses Atlas as its desktop identity: a white and grayscale isometric world built from the supplied Central Tile, Project Tile, Open Slot and wordmark artwork. The central temple selects Main, while a project tile selects that project's actions and conversation. The bottom conversation dock has one centered heading, `Main Corinthos chat` or `"X" project chat`, on the provider row, with the transcript toggle at the right. Settings is the bottom-left icon; it contains blank Language, an inert Dark Mode switch and Providers. Update is stacked above Settings, aligned beside the composer. The Settings page has a centered title and omits the Update/Settings/version cluster; Back restores Atlas and its controls.
 
 ## Explore Atlas
 
-Left-click a tile to select it. Left-click and drag to pan; a drag does not activate a tile. Scroll up/down to zoom within bounds, or use the unchanged zoom/recenter controls on the left. Four lines above them show drag guidance, scrolling guidance, available slots and current level. The canvas also accepts arrow keys, plus/minus and Home while focused, and tiles retain normal keyboard button activation.
+Left-click a tile to select it. Left-click and drag to pan; a drag does not activate a tile. Scroll up/down to zoom within bounds, or use the unchanged zoom/recenter controls on the left. Four lines above them show drag guidance, scrolling guidance, available slots and current level. These controls stay above the provider row when the message input grows. The canvas also accepts arrow keys, plus/minus and Home while focused, and tiles retain normal keyboard button activation. Tiles align on a common isometric lattice without captions below them; hover and accessible descriptions retain their names and status.
 
 The centre is level 1. The next three rings contain 8, 16 and 24 project cells, giving 48 project slots through level 4. Only when the current ring is full do the next ring's Open Slots appear. Clicking an Open Slot offers Create Project and Import Project; creation/import retains that selected position. A tile's position is stored in global SQLite and does not change with recent-project ordering. Unavailable projects keep their occupied positions; existing excess projects remain accessible in the project directory with no assigned cell. New managed creation/import respects capacity. Retained legacy `project init` remains a compatibility interface.
 
@@ -17,6 +17,8 @@ New project access requires current paid verification. Signed-out, free, unknown
 Main uses its own neutral application scope and never silently targets a remembered project. Project conversation loads that workspace's README, instructions, canonical context, bounded supporting agent context and local skill paths. Missing/unreadable or omitted context is reported. Switching projects preserves pending work and late output in the original conversation.
 
 Requests are asynchronous and cancellable. Output is bounded to 1 MiB; runs default to one hour. The recent transcript is bounded, with truncation/omission notices and original run artifacts retained until explicit discard. The shared runtime admits at most 64 retained runs per workspace, including the neutral Main workspace; its existing CLI can inspect/discard artifacts after a retained summary. Project run cards expose Apply Changes, Discard and Cancel directly.
+
+Drag the small message-input grip beside Send upward to expand the input upward, or downward to shrink it. Its height stays between42 and120pixels. Focus the grip and use Up/Down, Home or End for keyboard resizing. Narrow windows reserve space beside the composer for Update and Settings.
 
 ## Projects
 

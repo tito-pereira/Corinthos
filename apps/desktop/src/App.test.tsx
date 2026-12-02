@@ -154,6 +154,41 @@ describe("project GUI and Settings",()=>{
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
     expect(invoke.mock.calls.some(call=>["skill.run","gui.execute","gui.create"].includes(call[1]?.method))).toBe(false);
   });
+  it("hides footer controls and version only on Settings and restores them on Back",async()=>{
+    await render();
+    expect(host.querySelector(".atlas-footer")).not.toBeNull();
+    await click("Settings");
+    expect(host.querySelector(".definitions h1")?.textContent).toBe("Settings");
+    expect(host.querySelector(".atlas-footer")).toBeNull();
+    await click("Back");
+    expect(host.querySelector(".atlas-footer")).not.toBeNull();
+    await click("Update");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+  });
+  it("keeps zoom above the composer row and aligns the footer after input height changes",async()=>{
+    let toolbarTop=420, notify=()=>{};
+    class ObservedResize implements ResizeObserver {
+      constructor(callback:ResizeObserverCallback){notify=()=>callback([],this);}
+      observe(){} unobserve(){} disconnect(){}
+    }
+    vi.stubGlobal("ResizeObserver",ObservedResize);
+    const bounds=vi.spyOn(Element.prototype,"getBoundingClientRect").mockImplementation(function(this:Element){
+      const bottom=this.classList.contains("app-shell")?600:this.classList.contains("atlas-scene")?392:this.matches("form[aria-label='Send a message']")?564:0;
+      const top=this.hasAttribute("data-composer-toolbar")?toolbarTop:0;
+      return {x:0,y:top,top,bottom,left:0,right:0,width:0,height:bottom-top,toJSON:()=>({})} as DOMRect;
+    });
+    try{
+      await render();
+      const shell=host.querySelector<HTMLElement>(".app-shell")!;
+      expect(shell.style.getPropertyValue("--atlas-tools-clearance")).toBe("0px");
+      expect(shell.style.getPropertyValue("--atlas-footer-bottom")).toBe("36px");
+      toolbarTop=320;
+      await act(async()=>notify());
+      const clearance=parseFloat(shell.style.getPropertyValue("--atlas-tools-clearance"));
+      expect(392-clearance).toBeLessThanOrEqual(toolbarTop-12);
+      expect(shell.style.getPropertyValue("--atlas-footer-bottom")).toBe("36px");
+    }finally{bounds.mockRestore();vi.unstubAllGlobals();}
+  });
   it("keeps Settings open when initial provider settings arrive and initializes Main on Back",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finish!:(value:unknown)=>void;
@@ -220,11 +255,12 @@ describe("project GUI and Settings",()=>{
     await click("Settings");
     expect(host.querySelector(".sidebar")).toBeNull();
     expect(host.querySelector(".definitions-header h1")?.textContent).toBe("Settings");
-    expect(Array.from(host.querySelectorAll("button")).filter(node=>node.textContent==="Update")).toHaveLength(1);
+    expect(Array.from(host.querySelectorAll("button")).filter(node=>node.textContent==="Update")).toHaveLength(0);
     expect(host.textContent).toContain("Language");
     expect(host.textContent).toContain("Dark Mode");
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("");
     expect(invoke.mock.calls.some(call=>["gui.provider.connect","gui.provider.refresh"].includes(call[1]?.method))).toBe(false);
+    await click("Back");
     await click("Update");
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
   });

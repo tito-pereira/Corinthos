@@ -31,8 +31,10 @@ describe("Atlas grid and interaction", () => {
     expect([2, 3, 4].map(level => ATLAS_CELLS.filter(cell => cell.level === level).length)).toEqual([8, 16, 24]);
     expect(new Set(ATLAS_CELLS.map(cell => `${cell.column},${cell.row}`)).size).toBe(48);
     expect(ATLAS_CELLS.every(cell => cell.column || cell.row)).toBe(true);
-    expect(projectPoint(1, 0)).toEqual({ x: 92, y: 46 });
-    expect(projectPoint(0, 1)).toEqual({ x: -92, y: 46 });
+    expect(projectPoint(1, 0)).toEqual({ x: 82, y: 54 });
+    expect(projectPoint(0, 1)).toEqual({ x: -82, y: 54 });
+    expect(projectPoint(1, -1)).toEqual({ x: 164, y: 0 });
+    expect(projectPoint(-1, -1)).toEqual({ x: 0, y: -108 });
   });
   it.each([[0, 8, 2], [7, 1, 2], [8, 16, 3], [23, 1, 3], [24, 24, 4], [48, 0, 4]])("exposes the next ring only after the previous ring is full (%i projects)", async (count, slots, level) => {
     const projects = Array.from({ length: count }, (_, index) => project(index));
@@ -53,6 +55,14 @@ describe("Atlas grid and interaction", () => {
     expect(callbacks.onSelectMain).toHaveBeenCalledOnce();
     expect(callbacks.onSelectProject).toHaveBeenCalledWith(selected);
     expect(callbacks.onSelectSlot).toHaveBeenCalledWith(1);
+  });
+  it("keeps icon names and project state accessible without visible tile captions", async () => {
+    await render([{ ...project(0), status: "failed" }]);
+    expect(host.querySelectorAll("[data-atlas-world] span")).toHaveLength(0);
+    expect(button("Main").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Open project Project 0").getAttribute("aria-description")).toBe("Import incomplete");
+    expect(button("Open project Project 0").title).toContain("Project 0 — Import incomplete");
+    expect(button("Open slot 2")).not.toBeNull();
   });
   it("keeps unavailable tiles occupied but prevents selection and signed-out project actions", async () => {
     await render([{ ...project(0), available: false }]);

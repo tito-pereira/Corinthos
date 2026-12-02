@@ -18,7 +18,7 @@ select { padding: 7px; max-width: 200px; }
 h1, h2 { font-family: inherit; font-weight: 600; letter-spacing: -.025em; }
 p { line-height: 1.55; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.app-shell { position: relative; height: 100dvh; min-height: 480px; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #fff 20%, #fafafa 75%); }
+.app-shell { --atlas-dock-bottom: 20px; position: relative; height: 100dvh; min-height: 480px; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #fff 20%, #fafafa 75%); }
 .app-shell > main { position: relative; width: 100%; height: 100%; min-width: 0; }
 .atlas-header { position: absolute; display: flex; align-items: center; gap: 18px; top: 24px; left: 28px; z-index: 4; }
 .brand { display: flex; align-items: center; width: 212px; height: 64px; padding: 0; border: 0; border-radius: 0; background: transparent; }
@@ -41,9 +41,9 @@ p { line-height: 1.55; }
 .notice button, .error-banner button, .connection-state button { margin: 8px 0 0 8px; padding: 5px 8px; font-size: 11px; }
 .error-banner, [role=alert] { color: #242424; overflow-wrap: anywhere; }
 .error-banner { border-color: #999; }
-.atlas-chat-dock { position: absolute; z-index: 4; bottom: 20px; left: 50%; width: min(760px, calc(100% - 236px)); transform: translateX(-50%); }
+.atlas-chat-dock { position: absolute; z-index: 4; bottom: var(--atlas-dock-bottom); left: 50%; width: min(760px, calc(100% - 236px)); transform: translateX(-50%); }
 .provider-toolbar { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; }
-.atlas-footer { position: absolute; z-index: 5; left: 24px; bottom: 24px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.atlas-footer { position: absolute; z-index: 5; left: 24px; bottom: var(--atlas-footer-bottom, calc(var(--atlas-dock-bottom) + 22px)); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .definitions-icon { display: grid; place-items: center; width: 42px; height: 42px; padding: 9px; border-radius: 13px; background: #ffffffed; box-shadow: 0 3px 12px #00000005; }
 .definitions-icon svg { width: 22px; height: 22px; }
 .update-button { font-size: 10px; padding: 7px 9px; background: transparent; border-color: transparent; }
@@ -82,8 +82,9 @@ p { line-height: 1.55; }
 .run-card strong { color: #424242; }
 .run-card button { font-size: 11px; padding: 6px 9px; }
 progress { width: 100%; accent-color: #333; }
-.definitions { position: relative; width: min(900px, calc(100% - 80px)); height: calc(100% - 230px); margin: 0 auto; top: 110px; padding: 0 18px 34px; overflow: auto; }
-.definitions-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.definitions { position: relative; width: min(900px, calc(100% - 80px)); height: calc(100% - 140px); margin: 0 auto; top: 110px; padding: 0 18px 34px; overflow: auto; }
+.definitions-header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 18px; }
+.definitions-header button { justify-self: start; }
 .definitions-header h1 { margin: 10px 0; font-size: 28px; }
 .definition-section { padding: 24px 4px; border-bottom: 1px solid #e0e0e0; }
 .definition-section h2 { margin: 0 0 18px; font-size: 20px; }
@@ -98,6 +99,6 @@ progress { width: 100%; accent-color: #333; }
 .model-tiers label { display: grid; gap: 8px; }
 .model-tiers select { width: 100%; max-width: none; }
 .definition-path { display: flex; justify-content: flex-end; margin-top: 30px; }
-@media (max-width: 900px) { .atlas-chat-dock { width: min(680px, calc(100% - 40px)); bottom: 120px; } .atlas-scene { bottom: 250px; } .atlas-project-panel { width: 230px; } .atlas-status { width: min(330px, calc(100% - 300px)); } }
-@media (max-width: 620px) { .atlas-header { top: 16px; left: 16px; gap: 10px; } .brand { width: 164px; height: 48px; } .atlas-project-panel { right: 16px; top: 76px; width: 190px; padding: 12px; max-height: 38vh; overflow-y: auto; } .atlas-project-count { font-size: 19px; margin-bottom: 10px; } .atlas-status { left: 16px; top: 76px; width: calc(100% - 238px); min-width: 90px; max-height: 33vh; } .notice, .error-banner, .connection-state { padding: 9px; font-size: 10px; } .atlas-scene { top: 125px; bottom: 250px; } .atlas-chat-dock { bottom: 120px; width: calc(100% - 24px); } .atlas-footer { left: 16px; bottom: 25px; } .definitions { top: 90px; width: calc(100% - 24px); height: calc(100% - 210px); padding: 0 6px 24px; } .definitions-header { gap: 10px; } .definitions-header h1 { font-size: 23px; } .overlay { padding: 12px; } .modal { max-height: calc(100dvh - 24px); padding: 18px; } .slot-options { grid-template-columns: 1fr; } .slot-options button { min-height: 85px; } }
+@media (max-width: 900px) { .app-shell { --atlas-dock-bottom: 120px; } .atlas-chat-dock { left: calc(50% + 40px); width: min(680px, calc(100% - 120px)); } .atlas-scene { bottom: 250px; } .atlas-project-panel { width: 230px; } .atlas-status { width: min(330px, calc(100% - 300px)); } }
+@media (max-width: 620px) { .atlas-header { top: 16px; left: 16px; gap: 10px; } .brand { width: 164px; height: 48px; } .atlas-project-panel { right: 16px; top: 76px; width: 190px; padding: 12px; max-height: 38vh; overflow-y: auto; } .atlas-project-count { font-size: 19px; margin-bottom: 10px; } .atlas-status { left: 16px; top: 76px; width: calc(100% - 238px); min-width: 90px; max-height: 33vh; } .notice, .error-banner, .connection-state { padding: 9px; font-size: 10px; } .atlas-scene { top: 125px; bottom: 250px; } .atlas-chat-dock { left: calc(50% + 38px); width: calc(100% - 100px); } .atlas-footer { left: 16px; } .definitions { top: 90px; width: calc(100% - 24px); height: calc(100% - 120px); padding: 0 6px 24px; } .definitions-header { gap: 10px; } .definitions-header h1 { font-size: 23px; } .overlay { padding: 12px; } .modal { max-height: calc(100dvh - 24px); padding: 18px; } .slot-options { grid-template-columns: 1fr; } .slot-options button { min-height: 85px; } }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
