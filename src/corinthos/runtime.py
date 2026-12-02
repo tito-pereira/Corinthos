@@ -304,9 +304,12 @@ def _files(root):
     if is_managed(root):
         from corinthos.engine.store import EngineStore
 
-        repository = EngineStore(root).repository
+        store = EngineStore(root)
+        repository = store.repository
         if repository:
-            if root.is_relative_to(repository) or repository.is_relative_to(root):
+            if store.source_kind != "managed-local" and (
+                root.is_relative_to(repository) or repository.is_relative_to(root)
+            ):
                 raise IntegrityError(
                     "The external repository and managed project must be separate directories."
                 )
