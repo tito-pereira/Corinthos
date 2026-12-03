@@ -50,6 +50,8 @@ Explicit migration backs up the older application/checkpoint databases into the 
 
 `analyze-project` is the internal High-potency analysis skill. Graphify reuses a valid source generation or rebuilds stale/missing code structure; targeted source reads can supplement graph evidence. The report records project/repository identity, source revision and content fingerprint, graph generation, relevant input fingerprint, timestamp and requested/reported model where available. ANALYSIS.md is the current readable view, with reusable history in application SQLite. Technical output does not establish undocumented business intent or prove tests passed.
 
+A generic query can find no matching nodes in a valid nonempty graph. That verified no-hit receipt remains a completed query, with bounded structural context supplied separately from matched-query output. Shared agent instructions accept that outcome without forcing a blocked response. Actual extraction/query errors, stale identity and genuine analysis blockers still retain an incomplete import for Retry.
+
 When Graphify's pinned classifier finds no supported code, import records a verified no-code inventory rather than claiming successful code extraction. Initial planning can use the owner's context; adding code triggers real extraction. Analysis activity is kept separate from Codemaster execution history.
 
 SQL parsing is packaged with the pinned Graphify distribution and checked before extraction. Missing supported-language parsers or partial extraction are actionable retained import failures; they are not treated as an empty successful graph. Retry after repairing the installed parser capability. No limited-analysis fallback is enabled.

@@ -12,13 +12,13 @@
       "path": ".agents/skills/add-group/SKILL.md",
       "origin": "corinthos-native",
       "source_sha256": "fbf83e57a69907abf351e1346dded18c21b931a6a163ffd708026d9670e9a74b",
-      "sha256": "13578ac6ab7697ef96cc0e5dab41067c108a6707cffbf0ec3f1e343bcd7b5a3b"
+      "sha256": "95bd816ac64d17cdf29a9ba1d36f5ef476776ae8bb17cf206c566fa6bf5c3f58"
     },
     {
       "path": ".agents/skills/analyze-project/SKILL.md",
       "origin": "corinthos-native",
       "source_sha256": "b880ad4ed7273b68dafd252d469289291d84698ccd98a5329d44c5d864e487e6",
-      "sha256": "b880ad4ed7273b68dafd252d469289291d84698ccd98a5329d44c5d864e487e6"
+      "sha256": "f1bd1b20c904d3519ce5fade40ef2f2391d4acedd54da3c6f9df1c63a5f38dd0"
     },
     {
       "path": ".agents/skills/auto-code/SKILL.md",
@@ -33,17 +33,17 @@
     {
       "path": ".agents/skills/code-updater/SKILL.md",
       "source_sha256": "c98c95e5eff707f0f37f7787a2dfb7f521413c9986add9508292d83f4c6b2cc1",
-      "sha256": "657dfbea0470b75d08e97b35c56cbcd0fba2fff88c238505b10e5a0186d16b3d"
+      "sha256": "a84bbc3e15c38f3725ebd92ed06b5802a12d216c96c37f9e496a556894925bb2"
     },
     {
       "path": ".agents/skills/codemaster/SKILL.md",
       "source_sha256": "d958e0f462a54c0b23f8fd5f63838a296b3fca620acc208ebce6fc497973db4d",
-      "sha256": "c560acf78233aa2166c61b5ec256ab266ad87890f43b8fe6729d81c543981f7d"
+      "sha256": "34595d013eae6f767e88fa04b93860fda289514c4d7b70ae1892aa84aad838fc"
     },
     {
       "path": ".agents/skills/create-feature/SKILL.md",
       "source_sha256": "d79b38872f61e1768ff37dfe26e15db02c2e5ebb9c9f1739197ee83de3528451",
-      "sha256": "f4ed763e746365066c60247a33390d9b5bdc20b7871124627b99f07ebc842cec"
+      "sha256": "c160c761d0cad1660082f85cbd900eb9b647000cc7f4091147d6d5872b6141bd"
     },
     {
       "path": ".agents/skills/create-project/SKILL.md",
@@ -53,12 +53,12 @@
     {
       "path": ".agents/skills/create-steps-list/SKILL.md",
       "source_sha256": "76beec8d0b9fc9cf0fa32fb963848e30ebf495b116d9c4404456c1ff196dea89",
-      "sha256": "63cd2da9b32adadd3ca6763d864f5b306d842f7c3dea95a86682ccbb8bad9c1a"
+      "sha256": "bb86d60aa6b402a98f43960a9b047d7144f1be6da2723f53ad7a9fd3545c826e"
     },
     {
       "path": ".agents/skills/docs-updater/SKILL.md",
       "source_sha256": "54bd331854dc0ed40555e26c54e8cd3cb2647dce8b30e7479d75fcea3ff16b47",
-      "sha256": "981ad898d297042f13ea26fd90fa44309b774c38e6cbe87cd6621b61bad1c73d"
+      "sha256": "73eb86c67e84261fd418983f36803d7767c78b62d3c0cfcbf46e378a2643f2dd"
     },
     {
       "path": ".agents/skills/get-groups/SKILL.md",
@@ -75,12 +75,12 @@
     {
       "path": ".agents/skills/guide-feature/SKILL.md",
       "source_sha256": "d3d71e8f9319356c1f50050f34a2f32d32b1a53b23711b338fea86fc1ff16ace",
-      "sha256": "e2678869b6b4f46b13a8672129ea72fcb83170fce173716ef0076cc3caa6ec3a"
+      "sha256": "f156d242ac8cae2cc7e7afd16614902d9c9c0873b0ec844111d090dc0dfeb6f6"
     },
     {
       "path": ".agents/skills/implement-feature/SKILL.md",
       "source_sha256": "5afb72eb278ab7c6aa7835ce12754f571da3c962e66df4ddbee1a4294a15c3d0",
-      "sha256": "e7560dc460669bdc9def84c7b09db27d84673bd22d4dab30e06ebea4ec3ed37d"
+      "sha256": "d0882c23f4f492bad35b10ede896fb30d177235835ee3a0cf4e65bcf36ba86d2"
     },
     {
       "path": ".agents/skills/import-project/SKILL.md",
@@ -96,7 +96,7 @@
     {
       "path": ".agents/skills/review-feature/SKILL.md",
       "source_sha256": "95ce6b84e95681f513981eb4f8b3e8acceb8026ed757b8a4ac3bf8f2833a33b0",
-      "sha256": "dbcd871a1f6e9a5d853f7933a116a8acc550f9bdf0af254135e15f2e19e29b74"
+      "sha256": "e7e8b8e6672ebe35fd26ae7317c9268bba88fa21d7248a4d27a170048b3ca756"
     },
     {
       "path": ".agents/skills/rmv-decision/SKILL.md",
