@@ -291,6 +291,26 @@ def _view_op(value):
     result["result"] = {
         key: item for key, item in value.get("result", {}).items() if key not in {"project", "run"}
     }
+    if value["kind"] == "integration":
+        if result.get("project"):
+            project = dict(result["project"])
+            description = project.get("description", "").encode("utf-8")
+            if len(description) > 512:
+                project.update(
+                    description=description[:512].decode("utf-8", errors="ignore"),
+                    description_truncated=True,
+                )
+            result["project"] = project
+        integration = result["result"].get("integration")
+        if isinstance(integration, dict):
+            groups = list(integration.get("groups", []))
+            integration = {**integration, "groups": groups}
+            result["result"]["integration"] = integration
+            while len(json.dumps(result).encode()) > 48_000 and groups:
+                groups.pop()
+                integration["details_truncated"] = True
+        if len(json.dumps(result).encode()) > 48_000:
+            raise IntegrityError("Integration status exceeds the supported transport budget.")
     return result
 
 
@@ -475,7 +495,9 @@ def operation_cancel(operation_id):
     return _view_op(value)
 
 
-def create(name, description, provider=None, repository=None, atlas_slot=None):
+def create(
+    name, description, provider=None, repository=None, atlas_slot=None, repository_mode=None
+):
     from corinthos.projects import ProjectCatalog
 
     name = _name(name)
@@ -488,6 +510,7 @@ def create(name, description, provider=None, repository=None, atlas_slot=None):
             "description": description,
             "repository": repository,
             "atlas_slot": atlas_slot,
+            "repository_mode": repository_mode,
         },
     )
 
@@ -525,6 +548,217 @@ def _containing(path):
     return None
 
 
+def _catalog_project(value, *, include_trashed=False):
+    from corinthos.projects import ProjectCatalog
+
+    if not isinstance(value, dict) or not isinstance(value.get("root"), str):
+        raise IntegrityError("Select a managed project.")
+    catalog = ProjectCatalog()
+    project = catalog.get(value.get("project_id"), include_trashed=include_trashed)
+    if workspace._root(value["root"]) != Path(project["root"]):
+        raise ConflictError("This request belongs to a different project.")
+    return catalog, project
+
+
+def trash_list(cursor=0, revision=None):
+    from corinthos.projects import ProjectCatalog
+
+    if type(cursor) is not int or not 0 <= cursor <= 1_000_000:
+        raise IntegrityError("Supply a bounded Trash cursor.")
+    rows = ProjectCatalog().trashed()
+    current = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    result = {
+        "projects": [],
+        "total": len(rows),
+        "next_cursor": None,
+        "revision": current,
+        "changed": bool(revision and revision != current),
+    }
+    if result["changed"]:
+        return result
+    for index, row in enumerate(rows[cursor : cursor + 100], cursor):
+        result["projects"].append({**row, "description": row.get("description", "")[:512]})
+        if len(json.dumps(result).encode()) > 48000:
+            result["projects"].pop()
+            if not result["projects"]:
+                raise IntegrityError("This Trash entry exceeds the supported page size.")
+            result["next_cursor"] = index
+            break
+        result["next_cursor"] = index + 1 if index + 1 < len(rows) else None
+    return result
+
+
+def lifecycle(project, action, strategy="maintain", repository=None, atlas_slot=None):
+    from corinthos.projects import ProjectCatalog
+
+    if action not in {"trash", "inspect", "restore", "purge"}:
+        raise IntegrityError("Select a supported project lifecycle action.")
+    _, selected = _catalog_project(project, include_trashed=True)
+    if strategy not in {"maintain", "update"}:
+        raise IntegrityError("Choose Maintain Local Version or Update Local Version.")
+    if repository is not None:
+        repository = str(workspace._root(repository))
+    return _start(
+        "lifecycle",
+        {
+            "action": action,
+            "strategy": strategy,
+            "repository": repository,
+            "atlas_slot": ProjectCatalog._atlas_slot(atlas_slot),
+        },
+        project=selected,
+    )
+
+
+def repository_get(project):
+    from corinthos.repositories import repository_snapshot
+
+    _, selected = _catalog_project(project)
+    return repository_snapshot(selected["root"])
+
+
+def repository_action(project, action, mode=None, repository=None):
+    from corinthos.repositories import MODES
+
+    _, selected = _catalog_project(project)
+    if action not in {"configure", "verify", "connect"} or (mode is not None and mode not in MODES):
+        raise IntegrityError("Select a supported repository action and mode.")
+    if repository is not None:
+        repository = str(workspace._root(repository))
+    return _start(
+        "repository", {"action": action, "mode": mode, "repository": repository}, project=selected
+    )
+
+
+def integrations_get(project, cursor=0):
+    from corinthos.engine.api import integrations
+
+    _, selected = _catalog_project(project)
+    return integrations(selected["root"], cursor=cursor)
+
+
+def integrations_authorize(project, candidate_ids):
+    _, selected = _catalog_project(project)
+    if (
+        not isinstance(candidate_ids, list)
+        or not 1 <= len(candidate_ids) <= 100
+        or any(not isinstance(item, str) or not item or len(item) > 160 for item in candidate_ids)
+        or len(set(candidate_ids)) != len(candidate_ids)
+    ):
+        raise IntegrityError("Select a bounded list of tested integration candidates.")
+    return _start("integration", {"candidate_ids": candidate_ids}, project=selected)
+
+
+def integrations_reconcile(project, candidate_ids=None):
+    _, selected = _catalog_project(project)
+    if candidate_ids is not None and (
+        not isinstance(candidate_ids, list)
+        or not 1 <= len(candidate_ids) <= 100
+        or any(not isinstance(item, str) or not item or len(item) > 160 for item in candidate_ids)
+        or len(set(candidate_ids)) != len(candidate_ids)
+    ):
+        raise IntegrityError("Select a bounded list of retained integration candidates.")
+    return _start(
+        "integration", {"action": "reconcile", "candidate_ids": candidate_ids}, project=selected
+    )
+
+
+def _management_work(identity, op):
+    from corinthos import repositories
+
+    payload = op["payload"]
+    catalog, project = _catalog_project(op["project"], include_trashed=op["kind"] == "lifecycle")
+
+    def cancelled():
+        return bool(_read_op(identity).get("cancel_requested"))
+
+    def phase(text):
+        return _change_op(identity, phase=text)
+
+    if op["kind"] == "lifecycle":
+        action, project_id = payload["action"], project["project_id"]
+        phase(
+            {
+                "trash": "Moving project to Trash",
+                "inspect": "Checking retained repository",
+                "restore": "Restoring project",
+                "purge": "Permanently deleting managed project",
+            }[action]
+        )
+        if action == "inspect":
+            check = catalog.inspect_restore(
+                project_id, payload.get("repository"), cancelled=cancelled
+            )
+            return {"project": None, "action": action, "inspection": check}
+        if action == "restore":
+            result = catalog.restore(
+                project_id,
+                payload["strategy"],
+                payload.get("repository"),
+                payload.get("atlas_slot"),
+                cancelled=cancelled,
+                phase=phase,
+                exclude_operation=identity,
+            )
+            if result["analysis_incomplete"]:
+                result["retained_project"] = result.pop("project")
+                result["project"] = None
+            else:
+                result["project"] = _remember(project_ref(result["project"]["root"]))
+            return {**result, "action": action, "project_id": project_id}
+        result = (catalog.trash if action == "trash" else catalog.purge)(
+            project_id, exclude_operation=identity
+        )
+        return {**result, "project": None, "action": action, "project_id": project_id}
+    if op["kind"] == "repository":
+        action = payload["action"]
+        phase("Connecting GitHub" if action == "connect" else "Checking repository configuration")
+        if action == "configure":
+            from corinthos.engine.store import EngineStore
+            from corinthos.lifecycle import _busy
+
+            store = EngineStore(project["root"])
+            mode = payload.get("mode")
+            if (mode == "no_repo") != (store.source_kind == "managed-local"):
+                raise ConflictError(
+                    "Changing source kinds requires an explicit source migration; import a separate project to preserve existing code."
+                )
+            with (
+                file_lock(store.base / "project.lock", blocking=False),
+                file_lock(store.base / "run.lock", blocking=False),
+            ):
+                _busy(project, identity)
+                result = repositories.configure_repository(
+                    project["root"], mode, payload.get("repository"), locked=True
+                )
+        elif action == "connect":
+            result = repositories.connect_github(
+                project["root"],
+                cancelled=cancelled,
+                observer=lambda value: _change_op(
+                    identity, phase=value.get("message", "Complete GitHub sign-in"), result=value
+                ),
+            )
+        else:
+            result = repositories.verify_github(project["root"], cancelled=cancelled)
+        return {"repository": result, "message": "Repository configuration refreshed."}
+    reconcile = payload.get("action") == "reconcile"
+    phase(
+        "Checking GitHub merge outcomes"
+        if reconcile
+        else "Revalidating authorized integration candidates"
+    )
+    if reconcile:
+        from corinthos.engine.api import reconcile_integrations as action
+    else:
+        from corinthos.engine.api import authorize_integrations as action
+    result = action(project["root"], payload["candidate_ids"], cancelled=cancelled)
+    return {
+        "integration": result,
+        "message": "GitHub integration result: " + result["status"] + ".",
+    }
+
+
 def open_selected(path):
     project = _containing(path)
     if project is None:
@@ -535,7 +769,13 @@ def open_selected(path):
 
 
 def import_selected(
-    path, description="", provider=None, action=None, project=None, atlas_slot=None
+    path,
+    description="",
+    provider=None,
+    action=None,
+    project=None,
+    atlas_slot=None,
+    repository_mode=None,
 ):
     from corinthos.projects import ProjectCatalog
 
@@ -570,6 +810,7 @@ def import_selected(
                 "description": description,
                 "provider": provider,
                 "atlas_slot": atlas_slot,
+                "repository_mode": repository_mode,
             },
             project=selected,
         )
@@ -766,6 +1007,7 @@ def _creation_work(identity, op):
             payload["description"],
             payload.get("repository"),
             atlas_slot=payload.get("atlas_slot"),
+            repository_mode=payload.get("repository_mode"),
         )
     else:
 
@@ -789,6 +1031,7 @@ def _creation_work(identity, op):
                 payload.get("description", ""),
                 analyzer,
                 atlas_slot=payload.get("atlas_slot"),
+                repository_mode=payload.get("repository_mode"),
             )
         )
     project = _remember(project_ref(value["root"]))
@@ -1038,6 +1281,19 @@ def summary(project, kind, cursor=0):
     return read_summary(_project(project)["root"], kind, cursor)
 
 
+def add_idea(project, title, description=""):
+    from corinthos.engine.store import EngineStore
+
+    project = _project(project)
+    if not project.get("managed"):
+        raise IntegrityError("Add New Idea requires a managed project; import this project first.")
+    title = _text(title, "Idea title", 160).strip()
+    if not title:
+        raise IntegrityError("Enter an idea title.")
+    description = _text(description, "Idea description", 16000, empty=True)
+    return EngineStore(project["root"]).add("idea", title=title, description=description)
+
+
 def execute_tasks(project, provider, group_ids=None):
     from corinthos.gui_content import pending_groups
 
@@ -1121,7 +1377,7 @@ def run_get(project, run_id):
             ).fetchone()
             candidates = (
                 db.execute(
-                    "SELECT status FROM engine_integrations WHERE run_id=?", (run_id,)
+                    "SELECT status,evidence FROM engine_integrations WHERE run_id=?", (run_id,)
                 ).fetchall()
                 if has_candidates
                 else []
@@ -1138,23 +1394,37 @@ def run_get(project, run_id):
                 "run_id": run_id,
                 "engine": True,
                 "status": status,
+                "archived": bool(candidates)
+                and all(json.loads(row["evidence"]).get("archived") is True for row in candidates),
                 "integrated": bool(candidates)
                 and all(
-                    row["status"] in {"integrated", "already-integrated"} for row in candidates
+                    row["status"]
+                    in {"integrated", "already-integrated", "integrated_local", "merged_remotely"}
+                    for row in candidates
                 ),
                 "output_tail": "Inspect the retained engine report for selected-group results.",
                 "error": None,
             }
     value = runtime.get(project["root"], run_id, blocking=False)
     return {
-        key: value.get(key) for key in ("run_id", "status", "integrated", "error", "output_tail")
+        **{
+            key: value.get(key)
+            for key in ("run_id", "status", "integrated", "error", "output_tail", "archive_reason")
+        },
+        "archived": bool(value.get("archived")),
     }
 
 
 def runs(project):
     project = _project(project)
     rows = [
-        {key: value.get(key) for key in ("run_id", "skill", "status", "integrated", "error")}
+        {
+            **{
+                key: value.get(key)
+                for key in ("run_id", "skill", "status", "integrated", "error", "archive_reason")
+            },
+            "archived": bool(value.get("archived")),
+        }
         for value in runtime.list_runs(project["root"], blocking=False)
         if value["skill"] in {"conversation", "orchestrator"}
     ]
@@ -1223,14 +1493,30 @@ def _task_work(identity, op):
             provider_binding=op["payload"].get("provider_binding"),
         )
         _check_cancel(identity)
-        if result["status"] != "success":
+        if result["status"] not in {
+            "success",
+            "validated",
+            "pr_pending",
+            "awaiting_authorization",
+            "awaiting_github_merge",
+            "integrated_local",
+            "merged_remotely",
+        }:
             raise ConflictError(
                 "Codemaster stopped before completing integration; retained engine reports describe the result."
             )
         return {
             "engine": True,
             "engine_run_id": result.get("run_id"),
-            "message": "Selected groups completed through codemaster.",
+            "message": {
+                "success": "Selected groups completed through codemaster.",
+                "integrated_local": "Selected groups integrated into local main in Repo Simulation.",
+                "merged_remotely": "Authorized candidates merged and verified on GitHub.",
+                "validated": "Selected groups validated; no integration was performed.",
+                "pr_pending": "Group pull requests published; awaiting the repository maintainer.",
+                "awaiting_authorization": "Tested candidates are waiting for your merge authorization in Repository settings.",
+                "awaiting_github_merge": "GitHub accepted the merge request; waiting for its merge queue.",
+            }[result["status"]],
             "status": result["status"],
         }
     if not pending_groups(project["root"]):
@@ -1290,6 +1576,8 @@ def perform(identity):
             result = _conversation_work(identity, op)
         elif op["kind"] == "execute":
             result = _task_work(identity, op)
+        elif op["kind"] in {"lifecycle", "repository", "integration"}:
+            result = _management_work(identity, op)
         elif op["kind"] == "action":
             project, payload = _project(op["project"]), op["payload"]
             if payload.get("engine"):

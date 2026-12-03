@@ -46,9 +46,11 @@ def test_run_get_recognizes_successful_candidate_outcomes(
     store.new_run(context)
     store.finish_run(context.run_id, "success")
     with store.connect() as db:
-        db.execute("CREATE TABLE engine_integrations(run_id TEXT,status TEXT)")
+        db.execute(
+            "CREATE TABLE engine_integrations(run_id TEXT,status TEXT,evidence TEXT DEFAULT '{}')"
+        )
         db.executemany(
-            "INSERT INTO engine_integrations VALUES(?,?)",
+            "INSERT INTO engine_integrations(run_id,status) VALUES(?,?)",
             [(context.run_id, status) for status in statuses],
         )
     result = gui.run_get(project, context.run_id)

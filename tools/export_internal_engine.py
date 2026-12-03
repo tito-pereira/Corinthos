@@ -14,6 +14,15 @@ _BASE_MODULES = (
     "errors.py",
     "filesystem.py",
     "process_control.py",
+    "runtime.py",
+    "runtime_gate.py",
+    "workspace.py",
+    "skills.py",
+    "worker.py",
+    "continuity.py",
+    "gui_content.py",
+    "repositories.py",
+    "lifecycle.py",
     "providers.py",
     "user_state.py",
     "projects.py",
@@ -120,6 +129,7 @@ dependencies = [
   "langgraph>=1.2.24,<2",
   "langgraph-checkpoint-sqlite>=3.1.3,<4",
   "graphifyy==0.9.102",
+  "tree-sitter-sql==0.3.13",
 ]
 
 [project.scripts]

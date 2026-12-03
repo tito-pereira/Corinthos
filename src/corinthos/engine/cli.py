@@ -31,9 +31,27 @@ def parser():
         "cancel",
         "recover",
         "report",
+        "integrations",
+        "authorize-integrations",
+        "reconcile-integrations",
     ):
         command = commands.add_parser(action)
         command.add_argument("--root", required=True)
+        if action == "integrations":
+            command.add_argument("--cursor", type=int, default=0)
+        if action == "authorize-integrations":
+            command.add_argument(
+                "--candidate",
+                action="append",
+                required=True,
+                help="Authorize this exact tested owner-mode candidate to merge on GitHub.",
+            )
+        if action == "reconcile-integrations":
+            command.add_argument(
+                "--candidate",
+                action="append",
+                help="Recheck a saved merge outcome without sending a merge request.",
+            )
         if action in {"attempt", "export"}:
             command.add_argument("--task", required=True)
         if action == "attempt":
@@ -91,6 +109,8 @@ def parser():
                     command.add_argument("--acceptance", default="" if action == "add" else None)
             if action == "list" and kind == "task":
                 command.add_argument("--group")
+            if action == "list" and kind in {"group", "task"}:
+                command.add_argument("--include-archived", action="store_true")
         aliases = {
             "idea": {"get-ideas": "list"},
             "group": {"get-groups": "list", "add-group": "add", "rmv-group": "remove"},
@@ -120,6 +140,12 @@ def execute(args):
         return {"project_id": store.project_id, "root": str(store.root), "initialized": True}
     if args.action == "status":
         return api.status(args.root)
+    if args.action == "integrations":
+        return api.integrations(args.root, cursor=args.cursor)
+    if args.action == "authorize-integrations":
+        return api.authorize_integrations(args.root, args.candidate)
+    if args.action == "reconcile-integrations":
+        return api.reconcile_integrations(args.root, args.candidate)
     if args.action == "report":
         if args.full:
             with CoreEngine(args.root) as engine:
@@ -131,7 +157,13 @@ def execute(args):
     if getattr(args, "kind", None):
         if args.record_action == "list":
             filters = {"group_id": args.group} if getattr(args, "group", None) else {}
-            return {"items": store.list(args.kind, **filters)}
+            rows = store.list(args.kind, **filters)
+            if args.kind in {"group", "task"} and not args.include_archived:
+                rows = [row for row in rows if row["status"] != "archived"]
+            return {"items": rows}
+        from corinthos.engine.workflow import require_active
+
+        require_active(store)
         if args.record_action == "remove":
             return store.remove(args.kind, args.id)
         fields = {
@@ -213,8 +245,24 @@ def main(argv=None):
         print(json.dumps(value, ensure_ascii=True, indent=2))
         return (
             2
-            if args.action in {"run", "codemaster", "integrate"}
-            and value.get("status") not in {"success", "validated"}
+            if args.action
+            in {
+                "run",
+                "codemaster",
+                "integrate",
+                "authorize-integrations",
+                "reconcile-integrations",
+            }
+            and value.get("status")
+            not in {
+                "success",
+                "validated",
+                "pr_pending",
+                "awaiting_authorization",
+                "integrated_local",
+                "merged_remotely",
+                "awaiting_github_merge",
+            }
             else 0
         )
     except (

@@ -505,6 +505,14 @@
       "bytes": 522570
     },
     {
+      "package": "tree-sitter-sql",
+      "version": "0.3.13",
+      "filename": "tree_sitter_sql-0.3.13-cp310-abi3-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/a3/11/6ca77ea378761c5a58563da7c6fee27cbbe4db0a19be0968a909a3a77413/tree_sitter_sql-0.3.13-cp310-abi3-win_amd64.whl",
+      "sha256": "3adea682a2567435965fbc37ce0daf1d05a0ef71f3d3fdd466470041c9245fad",
+      "bytes": 945282
+    },
+    {
       "package": "tree-sitter-swift",
       "version": "0.7.4",
       "filename": "tree_sitter_swift-0.7.4-cp38-abi3-win_amd64.whl",
@@ -601,5 +609,5 @@
       "bytes": 516118
     }
   ],
-  "dependency_target": "CPython 3.14 Windows x64; base pyproject dependencies resolved 2026-11-30"
+  "dependency_target": "CPython 3.14 Windows x64; base pyproject dependencies resolved 2026-11-30; pinned SQL parser added 2026-12-02"
 }

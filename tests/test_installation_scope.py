@@ -82,6 +82,7 @@ def test_source_install_pins_complete_core_dependencies():
         "langgraph",
         "langgraph-checkpoint-sqlite",
         "graphifyy",
+        "tree-sitter-sql",
         "numpy",
         "pydantic-core",
     } <= names

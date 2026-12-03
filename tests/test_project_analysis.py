@@ -1,8 +1,40 @@
 # SPDX-License-Identifier: MPL-2.0
 from pathlib import Path
 
+import pytest
+
 from corinthos.analysis import analyze_project
 from corinthos.projects import ProjectCatalog
+
+
+def test_restore_owned_analysis_works_without_admitting_normal_work(tmp_path):
+    import sqlite3
+
+    from corinthos.engine.store import EngineStore
+    from corinthos.filesystem import file_lock
+
+    repository = tmp_path / "source"
+    repository.mkdir()
+    (repository / "sample.py").write_text("def sample():\n    return 1\n")
+    home = tmp_path / "corinthos"
+    project = ProjectCatalog(home).create("Restore analysis", repository=repository)
+    root = Path(project["root"])
+    store = EngineStore(root)
+    with store.connect() as db:
+        db.execute("INSERT OR REPLACE INTO engine_meta(key,value) VALUES('lifecycle','restoring')")
+    with sqlite3.connect(home / "state/corinthos.sqlite3") as db:
+        db.execute(
+            "INSERT OR REPLACE INTO project_lifecycle(project_id,state) VALUES(?,'restoring')",
+            (store.project_id,),
+        )
+    with pytest.raises(ValueError, match="not active"):
+        analyze_project(project)
+    with file_lock(root / "agents/state/run.lock"):
+        result = analyze_project({**project, "_restoring_analysis": True})
+    assert "Static technical findings" in result["documents"]["ANALYSIS.md"]
+    assert result["metadata"]["repository"] == str(repository)
+    with pytest.raises(ValueError, match="not active"):
+        analyze_project(project)
 
 
 def test_static_analysis_reuses_graph_and_tracks_external_source(tmp_path):

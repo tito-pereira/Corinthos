@@ -28,5 +28,5 @@ export function unlockedLevel(projects: readonly AtlasProject[]) {
 }
 
 export function projectPoint(column: number, row: number) {
-  return { x: (column - row) * 92, y: (column + row) * 46 };
+  return { x: (column - row) * 82, y: (column + row) * 54 };
 }

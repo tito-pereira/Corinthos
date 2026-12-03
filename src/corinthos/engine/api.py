@@ -58,6 +58,43 @@ def cancel(root, run_id):
         return engine.cancel(run_id)
 
 
+def integrations(root, cursor=0):
+    from corinthos.engine.integration import IntegrationQueue
+
+    queue = IntegrationQueue(root)
+    candidates, ordinals, total = queue.candidate_page(cursor)
+    value = {
+        "project_id": queue.store.project_id,
+        "mode": queue.policy["mode"],
+        "generation": queue.policy["generation"],
+        "candidates": candidates,
+        "total": total,
+        "next_cursor": 2**63 - 1,
+    }
+    value = _bounded(value, {"candidates": value["candidates"]})
+    count = len(value["candidates"])
+    value["next_cursor"] = ordinals[count - 1] if count and count < len(ordinals) else None
+    return value
+
+
+def authorize_integrations(root, candidate_ids, *, cancelled=lambda: False):
+    from corinthos.engine.integration import IntegrationQueue
+
+    queue = IntegrationQueue(root, cancelled=cancelled)
+    result = queue.authorize(candidate_ids)
+    result["groups"] = [queue.summary(record) for record in result["groups"]]
+    return _bounded(result, {"groups": result["groups"]})
+
+
+def reconcile_integrations(root, candidate_ids=None, *, cancelled=lambda: False):
+    from corinthos.engine.integration import IntegrationQueue
+
+    queue = IntegrationQueue(root, cancelled=cancelled)
+    result = queue.reconcile(candidate_ids)
+    result["groups"] = [queue.summary(record) for record in result["groups"]]
+    return _bounded(result, {"groups": result["groups"]})
+
+
 def _bounded(value, sequences):
     counts = {name: len(rows) for name, rows in sequences.items()}
     for rows in sequences.values():

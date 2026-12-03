@@ -106,33 +106,37 @@ export function AtlasCanvas({ projects, selectedProjectId, disabled, onSelectMai
       }
     }}>
     <div className={styles.readout} aria-live="polite"><span>Your workspace</span><strong>{occupied.size} / {ATLAS_CAPACITY} projects</strong></div>
+    <div className={styles.worldClip}>
     <div className={styles.world} data-atlas-world style={{ transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})` }}>
       <div className={`${styles.tile} ${styles.central} ${selectedProjectId === null ? styles.selected : ""}`} style={{ left: 0, top: 0, zIndex: 50 }}>
         <button type="button" className={styles.hit} aria-label="Main" aria-pressed={selectedProjectId === null} onClick={() => select(onSelectMain)} />
         <img src={centralTile} alt="" draggable={false} />
-        <span className={styles.tileLabel}><strong>Corinthos</strong><small>Central</small></span>
       </div>
       {visible.map(cell => {
         const project = occupied.get(cell.slot), point = projectPoint(cell.column, cell.row);
         const selected = project?.project_id === selectedProjectId;
+        const status = project ? !project.available ? "Project unavailable" : project.status === "failed" ? "Import incomplete" : selected ? "Selected" : "Project" : "";
         return <div key={cell.slot} className={`${styles.tile} ${project ? styles.project : styles.open} ${selected ? styles.selected : ""}`} style={{ left: point.x, top: point.y, zIndex: 50 + cell.column + cell.row }}>
           <button type="button" className={styles.hit}
           data-atlas-slot={project ? undefined : cell.slot} data-atlas-project={project?.project_id}
           aria-label={project ? `Open project ${project.name}` : `Open slot ${cell.slot + 1}`}
           aria-pressed={project ? selected : undefined} disabled={disabled || (project !== undefined && !project.available)}
-          title={project && !project.available ? `${project.name}: project unavailable` : project?.description ? project.description + (project.description_truncated ? "…" : "") : "Create or import a project"}
+          aria-description={status || undefined}
+          title={project ? `${project.name} — ${status}${project.description ? `: ${project.description}${project.description_truncated ? "…" : ""}` : ""}` : "Create or import a project"}
           onClick={() => select(() => project ? onSelectProject(project) : onSelectSlot(cell.slot))} />
           <img src={project ? projectTile : openSlot} alt="" draggable={false} />
-          <span className={styles.tileLabel}><strong>{project?.name || "Open slot"}</strong><small>{project ? (!project.available ? "Unavailable" : project.status === "failed" ? "Import incomplete" : selected ? "Selected" : "Project") : "Create / Import"}</small></span>
         </div>;
       })}
     </div>
-    <div className={styles.legend}><p id="atlas-instructions">Drag to explore <span>·</span> Scroll to zoom</p><p>{free ? `${free} open ${free === 1 ? "slot" : "slots"}` : "Atlas is full"} <span>·</span> Level {level} of {ATLAS_MAX_LEVEL}</p></div>
-    <div className={styles.controls} data-atlas-control aria-label="Atlas view controls">
-      <button type="button" aria-label="Zoom out" disabled={camera.zoom <= 0.45} onClick={() => zoomBy(1 / 1.2)}>−</button>
-      <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>
-      <button type="button" aria-label="Zoom in" disabled={camera.zoom >= 1.6} onClick={() => zoomBy(1.2)}>+</button>
-      <button type="button" aria-label="Recenter Atlas" title="Recenter Atlas" onClick={recenter}>⌖</button>
+    </div>
+    <div className={styles.viewTools}>
+      <div className={styles.legend} id="atlas-instructions"><p>Drag to explore</p><p>Scroll to zoom</p><p>{free ? `${free} open ${free === 1 ? "slot" : "slots"}` : "Atlas is full"}</p><p>Level {level} of {ATLAS_MAX_LEVEL}</p></div>
+      <div className={styles.controls} data-atlas-control aria-label="Atlas view controls">
+        <button type="button" aria-label="Zoom out" disabled={camera.zoom <= 0.45} onClick={() => zoomBy(1 / 1.2)}>−</button>
+        <output aria-label="Zoom level">{Math.round(camera.zoom * 100)}%</output>
+        <button type="button" aria-label="Zoom in" disabled={camera.zoom >= 1.6} onClick={() => zoomBy(1.2)}>+</button>
+        <button type="button" aria-label="Recenter Atlas" title="Recenter Atlas" onClick={recenter}>⌖</button>
+      </div>
     </div>
   </div>;
 }

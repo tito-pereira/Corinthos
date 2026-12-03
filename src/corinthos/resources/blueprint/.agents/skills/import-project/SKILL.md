@@ -15,3 +15,5 @@ This entrypoint requires no independent model invocation; leave its potency blan
 3. Failed imports retain their identity, description, useful progress and error/stage. Retry with `corinthos project retry --project-id PROJECT_ID`; optional `--home PATH` selects the same catalog.
 4. A failed re-import preserves the last good project/context. Controlled discard uses `corinthos project discard --project-id PROJECT_ID`; it must preserve external repositories and existing/user-authored content.
 5. Do not delete incomplete folders manually or report readiness before Python validates publication. Resume keeps its established user-facing behavior.
+
+External imports default to Repo Collaborator; `--mode repo_owner` selects the higher policy ceiling subject to verified GitHub capabilities and explicit merge authorization. `--mode no_repo` copies ordinary source into the project's owned `agents/Repo Simulation/` Git repository, leaving the original untouched. Python owns this explicit copy and graph/analysis refresh; no GitHub connection is required for No Repo.

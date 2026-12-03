@@ -145,6 +145,29 @@ def test_supporting_context_budget_is_explicit_and_prioritizes_current(project):
     assert len(result.encode("utf-8")) <= 65_536
 
 
+def test_missing_optional_managed_support_is_empty_but_unreadable_is_an_error(
+    tmp_path, monkeypatch
+):
+    from corinthos.projects import ProjectCatalog
+
+    created = ProjectCatalog(tmp_path / "home").create("Context")
+    root = Path(created["root"])
+    directory = root / "agents/work"
+    assert not directory.exists()
+    assert "No supporting Markdown context is available" in supporting_context(root)
+    directory.mkdir()
+    original = os.walk
+
+    def denied(path, *, onerror):
+        if Path(path) == directory:
+            onerror(PermissionError(13, "unreadable support", str(directory)))
+        return original(path, onerror=onerror)
+
+    monkeypatch.setattr(os, "walk", denied)
+    with pytest.raises(IntegrityError, match="Cannot read supporting"):
+        supporting_context(root)
+
+
 def test_context_rejects_unsafe_or_oversized_essential_documents(project):
     source = project / "context/PROJECT.md"
     source.unlink()

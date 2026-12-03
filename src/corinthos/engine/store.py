@@ -76,11 +76,11 @@ class EngineStore:
         ):
             raise ValueError("Engine state belongs to another root or schema; it was preserved.")
         self.project_id = metadata["project_id"]
-        self.repository = Path(metadata["repository"]) if metadata.get("repository") else None
-        if self.managed and self.repository:
-            from corinthos.projects import validate_source
+        from corinthos.repositories import source_configuration
 
-            self.repository = validate_source(self.repository, self.root.parents[1])
+        self.repository, self.repository_mode, self.source_kind = source_configuration(
+            self.root, metadata
+        )
         self.source_root = self.repository or (
             self.root / "repo" if (self.root / "repo").is_dir() else self.root
         )

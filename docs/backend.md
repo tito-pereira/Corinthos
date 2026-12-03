@@ -39,13 +39,13 @@ Runs observe `STARTING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` or `INTER
 
 Health mode exposes only handshake/version/shutdown and bypasses ordinary project/provider/runtime construction. Protocol 1 retains only the core method names; replacement project result shapes are not the deleted Engine schemas. The GUI binds only the advertised replacement operations; removed Engine result schemas are not reused.
 
-The native `workspace_request` allowlist admits the replacement operations and rejects removed Engine names. `update.finish` remains available only through its separate origin-checked native handoff. Main, Project and Definitions use the `gui.*` interactions below and the retained Update operations.
+The native `workspace_request` allowlist admits the replacement operations and rejects removed Engine names. `update.finish` remains available only through its separate origin-checked native handoff. Main, Project and Settings use the `gui.*` interactions below and the retained Update operations.
 
 ## Native provider settings
 
 `gui.providers.get` returns provider discovery, preferred/selected identity, connection generation, independent account/project/dispatch permissions, available models, SQLite tiers and reported usage windows. `gui.provider.connect` and `gui.provider.refresh` return owned asynchronous operations; use existing operation status/cancel calls. `gui.provider.disconnect` is local, and `gui.provider.models.set` validates model/effort against the current catalog and connection generation. An optional active operation ID restores pending sign-in after reconnect.
 
-The shared Python admission policy covers public GUI, CLI, RPC and raw-command entry points. Native model work rechecks account freshness, allowance and captured provider/model binding before dispatch. Ordinary account refresh preserves unchanged connection identity; known authentication changes and failures invalidate proof. Health/version, Definitions, Update and already-owned status/cancellation remain available while projects are locked. See [provider policy](providers.md).
+The shared Python admission policy covers public GUI, CLI, RPC and raw-command entry points. Native model work rechecks account freshness, allowance and captured provider/model binding before dispatch. Ordinary account refresh preserves unchanged connection identity; known authentication changes and failures invalidate proof. Health/version, Settings, Update and already-owned status/cancellation remain available while projects are locked. See [provider policy](providers.md).
 
 
 ## Desktop interactions
@@ -63,7 +63,14 @@ GUI operations return `{ok: true, value: ...}` or a bounded `{ok: false, error: 
 | `gui.operation.get`, `gui.operation.cancel` | Observe/cancel an opaque, scoped asynchronous request. Copy, provider, integration and publication work stays outside request handling. |
 | `gui.conversation.open/get/send/output` | Main or project scope, bounded transcript, real provider admission and cursor-based output chunks. |
 | `gui.summary`, `gui.execute` | Fresh read-only ideas/tasks; explicit local orchestrator dispatch or `No Tasks Yet`, including active-run deduplication. |
+| `gui.idea.add` | Original-project-bound idea creation in authoritative SQLite; title and optional description. |
+| `gui.trash`, `gui.lifecycle` | Bounded retained-project list; asynchronous identity inspection, Trash, Restore and owned permanent deletion. |
+| `gui.repository.get/action` | Stored mode/source and verified GitHub capabilities; asynchronous policy configuration, connection and verification. |
+| `gui.integrations.get/authorize` | Safe tested-candidate summaries and explicit selected-candidate Owner merge authorization. |
+| `gui.integrations.reconcile` | Asynchronous verification of previously requested merges, without another merge request. |
 | `gui.runs`, `gui.run.get/action` | Origin-bound retained runs and existing Apply/Discard/Cancel operations. Status reads fail promptly when integration owns the project lock. |
 | `gui.provider.configure` | Legacy explicit executable/argument extension; it does not establish paid-account proof. |
 
 Project references carry validated UUID/root metadata; conversations and run actions retain their originating scope across navigation. GUI replies and output chunks remain below the 65,536-byte transport frame. Scope validation never accepts an arbitrary output file path from the WebView. See the [GUI guide](gui.md) for behavior and limits.
+
+Managed create/import also accept `repository_mode`. Lifecycle actions resolve retained project IDs against the catalog and exclude only their own operation when checking project quiescence. Trashed projects are excluded from normal active admission. Failed analysis after a successful source update returns retained-project state without an active project selection; inspection exposes the persistent incomplete status for Retry Update. Archived groups stay out of active summaries and execution selection. Repository modes and remote integration outcomes are independent of AI-provider connection/admission.

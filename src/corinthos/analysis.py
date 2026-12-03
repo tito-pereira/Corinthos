@@ -9,7 +9,7 @@ from pathlib import Path
 from corinthos.engine.execution_context import ExecutionContext, new_id
 from corinthos.engine.provider import provider_for
 from corinthos.engine.store import EngineStore, now
-from corinthos.engine.workflow import CoreEngine
+from corinthos.engine.workflow import CoreEngine, require_active
 from corinthos.filesystem import plain_path
 from corinthos.providers import command_for
 
@@ -61,9 +61,12 @@ def analyze_project(
 ):
     root = Path(project["root"])
     store = EngineStore(root)
+    restoring = project.get("_restoring_analysis") is True
+    require_active(store, stage="analyze-project", restoring_analysis=restoring, bound=True)
     if not store.repository:
         raise ValueError("Select a repository before analyzing the project.")
-    with CoreEngine(root) as engine:
+    options = {"restoring_analysis": True} if restoring else {}
+    with CoreEngine(root, **options) as engine:
         engine._external_cancelled = cancelled
         service = engine._graph(store.source_root)
         snapshot = service.ensure()
