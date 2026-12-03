@@ -45,7 +45,7 @@
 .readout span { font-size: 10px; text-transform: uppercase; letter-spacing: .13em; color: #8a8a8a; }
 .readout strong { font-size: 12px; font-variant-numeric: tabular-nums; color: #515151; font-weight: 500; }
 .viewTools { position: absolute; bottom: max(46px, var(--atlas-tools-clearance, 0px)); left: 28px; display: grid; justify-items: start; gap: 8px; pointer-events: none; z-index: 2; }
-.legend { display: grid; gap: 3px; }
+.legend { display: grid; gap: 3px; padding: 10px 12px; }
 .legend p { margin: 0; color: #777; font-size: 10px; line-height: 1.5; letter-spacing: .01em; }
 .controls { display: flex; align-items: center; gap: 2px; padding: 4px; background: #ffffffeb; border: 1px solid #e5e5e5; border-radius: 12px; box-shadow: 0 3px 14px #00000005; cursor: default; pointer-events: auto; }
 .controls button { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #444; font-size: 18px; }

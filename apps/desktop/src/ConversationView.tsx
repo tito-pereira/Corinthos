@@ -104,9 +104,9 @@ export function ConversationView({
       {error && <p className={styles.error} role="alert">{error}</p>}
       {actions && <div className={styles.actions} aria-label="Run actions">{actions}</div>}
       {compact ? <header className={styles.compactToolbar} data-composer-toolbar>
-        <div className={styles.toolbar}>{toolbar}</div>
-        <h1 title={title}>{title}</h1>
-        <button type="button" aria-expanded={expanded} aria-controls={transcriptId} onClick={()=>setExpanded(value=>!value)}>{expanded ? "Hide conversation" : "Show conversation"}</button>
+        <div className={`${styles.toolbar} atlas-surface`}>{toolbar}</div>
+        <h1 className="atlas-surface" title={title}>{title}</h1>
+        <button className="atlas-surface" type="button" aria-expanded={expanded} aria-controls={transcriptId} onClick={()=>setExpanded(value=>!value)}>{expanded ? "Hide conversation" : "Show conversation"}</button>
       </header> : toolbar && <div className={styles.toolbar}>{toolbar}</div>}
       <form className={styles.composer} aria-label="Send a message" onSubmit={event => { event.preventDefault(); send(); }}>
         <label className={styles.visuallyHidden} htmlFor={`${helpId}-message`}>Message</label>

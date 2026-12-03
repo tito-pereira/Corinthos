@@ -8,13 +8,21 @@ import { AtlasCanvas } from "./AtlasCanvas";
 import { DeleteProject, RestoreProject, RepositoryProject, modeLabels } from "./ProjectManagement";
 import { ATLAS_CAPACITY, type AtlasProject } from "./atlasModel";
 import reference from "./assets/atlas/wordmark.png";
+import loadingCircle from "./assets/atlas/loading-circle.png";
+import settingsIcon from "./assets/atlas/settings-icon.png";
 
 const active = (status?: string) => status === "STARTING" || status === "RUNNING";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 type ModalState = null | "slot" | "create" | "import" | "execute" | "update" | "ideas" | "tasks" | "discard" | "delete" | "restore" | "repository";
 type Recent = AtlasProject;
 type RunTarget = { project: ProjectRef; run_id: string };
-type ProjectOperationOrigin = {scope: string; modal: ModalState; generation: number};
+type ProjectOperationOrigin = {scope: string; modal: ModalState; generation: number; background?: boolean; cancelRequested?: boolean};
+
+function ImportProgress({operation, starting = false, cancelling = false}: {operation?: GuiOperation; starting?: boolean; cancelling?: boolean}) {
+  const running = starting || active(operation?.status);
+  const percent = operation?.progress_percent ?? (operation?.status === "SUCCEEDED" ? 100 : 0);
+  return <div className="import-progress" role="status"><span>{cancelling || operation?.cancel_requested ? "Cancellation pending" : operation?.phase || "Preparing import"}</span><span className="import-progress-value" role="progressbar" aria-label="Import progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-busy={running}><img className={running ? "import-spinner spinning" : "import-spinner"} src={loadingCircle} alt="" aria-hidden="true" />{percent}%</span></div>;
+}
 
 function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
   const panel = useRef<HTMLElement>(null);
@@ -80,6 +88,10 @@ export function App() {
   const [importDescription, setImportDescription] = useState("");
   const [importRecovery, setImportRecovery] = useState<{project: ProjectRef; error: string} | null>(null);
   const [creationId, setCreationId] = useState("");
+  const [importViewId, setImportViewId] = useState("");
+  const [backgroundImports, setBackgroundImports] = useState<string[]>([]);
+  const [importStart, setImportStart] = useState<"idle" | "starting" | "cancelling">("idle");
+  const pendingImportOrigin = useRef<ProjectOperationOrigin | null>(null);
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
   const [summaryProject, setSummaryProject] = useState("");
   const [summaryOrigin, setSummaryOrigin] = useState<{project: ProjectRef; kind: "ideas" | "tasks"} | null>(null);
@@ -293,7 +305,7 @@ export function App() {
       setImportRecovery(previous => previous?.project.project_id === value.project!.project_id ? null : previous);
       setNotice(value.message || "Project ready.");
       await readRecents();
-      if (ownsOrigin && origin?.scope === scope.current && completionGeneration === modalGeneration.current && (ownsModal || state.current.modal === null)) await selectProject(value.project);
+      if (ownsOrigin && !origin?.background && origin?.scope === scope.current && completionGeneration === modalGeneration.current && (ownsModal || state.current.modal === null)) await selectProject(value.project);
     } else if (value.kind === "import" && value.project) {
       setImportRecovery({project: value.project, error: value.error || "Import incomplete."});
       await readRecents();
@@ -304,7 +316,12 @@ export function App() {
   async function trackProjectOperation(value: GuiOperation, origin: ProjectOperationOrigin) {
     projectOperationOrigins.current[value.operation_id] = origin;
     rememberOperation(value);
-    if (active(value.status) && origin.modal && !ownsProjectOrigin(origin)) {
+    if (value.kind === "import" && !value.result?.discarded) {
+      if (active(value.status)) setCreationId(value.operation_id);
+      if (origin.background) rememberBackgroundImport(value.operation_id);
+      if (ownsProjectOrigin(origin) && origin.modal === "import") setImportViewId(value.operation_id);
+    }
+    if (active(value.status) && (origin.cancelRequested || value.kind !== "import" && origin.modal && !ownsProjectOrigin(origin))) {
       try {
         const cancelled = await bridge.cancelOperation(value.operation_id);
         rememberOperation(cancelled);
@@ -312,6 +329,25 @@ export function App() {
       } catch (failure) { setNotice(`Project operation continues; cancellation failed: ${errorText(failure)}`); }
     } else if (active(value.status)) setCreationId(value.operation_id);
     else await finishProjectOperation(value);
+  }
+  function rememberBackgroundImport(identity: string) {
+    setBackgroundImports(previous => previous.includes(identity) ? previous : [...previous, identity]);
+  }
+  function reopenImport(operation?: GuiOperation) {
+    setImportViewId(operation?.operation_id || "");
+    setError(""); setModal("import");
+    const origin = operation ? projectOperationOrigins.current[operation.operation_id] : pendingImportOrigin.current;
+    if (origin) { origin.scope = scope.current; origin.modal = "import"; origin.generation = modalGeneration.current; }
+  }
+  async function cancelImport(operation?: GuiOperation) {
+    const pending = pendingImportOrigin.current;
+    if (!operation && pending) { pending.cancelRequested = true; setImportStart("cancelling"); return; }
+    if (!operation || operation.cancel_requested) return;
+    try {
+      const value = await bridge.cancelOperation(operation.operation_id);
+      rememberOperation(value);
+      if (!active(value.status)) await finishProjectOperation(value);
+    } catch (failure) { setError(errorText(failure)); }
   }
   async function selectProject(selected: ProjectRef | null) {
     navigationGeneration.current++;
@@ -466,6 +502,8 @@ export function App() {
 
   async function pick(mode: "open" | "import") {
     if (picking || !hasProjectAccess()) return;
+    if (mode === "import" && pendingImportOrigin.current) { reopenImport(); return; }
+    if (mode === "import" && creationId && operations[creationId]?.kind === "import" && active(operations[creationId]?.status)) { reopenImport(operations[creationId]); return; }
     const generation = modalGeneration.current;
     const requestedScope = scope.current;
     setPicking(true); setError(""); setNotice(""); setShowRecent(false);
@@ -474,7 +512,7 @@ export function App() {
       if (path === null || !hasProjectAccess() || generation !== modalGeneration.current || requestedScope !== scope.current) return;
       if (mode === "open") { const selected = await bridge.openProject(path); await readRecents(); await selectProject(selected); }
       else {
-        setImportPath(path); setImportDescription(""); setModal("import");
+        setImportViewId(""); setImportPath(path); setImportDescription(""); setModal("import");
       }
     } catch (failure) { setError(errorText(failure)); }
     finally { setPicking(false); }
@@ -525,35 +563,60 @@ export function App() {
     finally { setPicking(false); }
   }
   async function importProject() {
-    if(!hasProjectAccess())return;
+    if(!hasProjectAccess() || pendingImportOrigin.current || creationId)return;
     const origin = projectOperationOrigin();
-    setSubmitting(true); setError("");
+    pendingImportOrigin.current = origin;
+    setImportStart("starting"); setSubmitting(true); setError("");
     try {
       const value = await bridge.importProject(importPath, importDescription, provider || undefined, selectedSlot, repositoryMode || undefined);
       if (value.operation) await trackProjectOperation(value.operation, origin);
-      else if (value.project && ownsProjectOrigin(origin)) { setModal(null); await readRecents(); await selectProject(value.project); }
-    } catch (failure) { if (ownsProjectOrigin(origin)) setError(errorText(failure)); }
-    finally { if (ownsProjectOrigin(origin)) setSubmitting(false); }
+      else if (value.project) {
+        const ownsOrigin = ownsProjectOrigin(origin);
+        if (ownsOrigin) setModal(null);
+        setNotice("Project ready."); await readRecents();
+        if (ownsOrigin && !origin.background) await selectProject(value.project);
+      }
+    } catch (failure) { setError(errorText(failure)); }
+    finally { pendingImportOrigin.current = null; setImportStart("idle"); if (ownsProjectOrigin(origin)) setSubmitting(false); }
   }
-  async function recoverImport(action: "retry" | "discard") {
-    if (!importRecovery || action === "retry" && !hasProjectAccess()) return;
-    const origin = importRecovery.project;
+  async function recoverImport(action: "retry" | "discard", retained = importRecovery?.project) {
+    if (!retained || creationId || pendingImportOrigin.current || action === "retry" && !hasProjectAccess()) return;
+    const origin = retained;
     const operationOrigin = projectOperationOrigin();
+    if (action === "retry") {
+      setImportViewId("");
+      operationOrigin.background = operationOrigin.modal !== "import";
+      pendingImportOrigin.current = operationOrigin; setImportStart("starting");
+    }
     setSubmitting(true); setError("");
     try {
       if (action === "retry") {
         const value = await bridge.retryImport(origin, provider || undefined);
         if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
-        else if (value.project) { setImportRecovery(null); await readRecents(); await selectProject(value.project); }
+        else if (value.project) {
+          setImportRecovery(null); setNotice("Project ready.");
+          const ownsOrigin = ownsProjectOrigin(operationOrigin);
+          if (ownsOrigin && operationOrigin.modal === "import") setModal(null);
+          const generation = modalGeneration.current;
+          await readRecents();
+          if (ownsOrigin && !operationOrigin.background && scope.current === operationOrigin.scope && generation === modalGeneration.current) await selectProject(value.project);
+        }
       } else {
         const value = await bridge.discardImport(origin);
         if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
         else { setImportRecovery(null); setNotice(value.message || "Incomplete import discarded; repository and authored content preserved."); await readRecents(); }
       }
     } catch (failure) { setError(errorText(failure)); }
-    finally { setSubmitting(false); }
+    finally { if (action === "retry") { pendingImportOrigin.current = null; setImportStart("idle"); } setSubmitting(false); }
   }
   async function closeModal() {
+    if (modal === "import") {
+      const identity = importViewId || creationId;
+      const importOrigin = pendingImportOrigin.current || projectOperationOrigins.current[identity];
+      if (importOrigin) importOrigin.background = true;
+      if (identity && operations[identity]?.kind === "import") rememberBackgroundImport(identity);
+      setModal(null); setError(""); return;
+    }
     const origin = projectOperationOrigins.current[creationId];
     if (creationId && active(operations[creationId]?.status) && origin?.modal && ownsProjectOrigin(origin) && origin.modal === modal) {
       try {
@@ -641,6 +704,8 @@ export function App() {
   const conversation = conversations[currentConversation];
   const busy = Boolean(conversation?.messages.some(message => active(message.status)));
   const currentOperation = conversation?.messages.filter(message => active(message.status)).at(-1)?.operation_id;
+  const viewedImport = operations[importViewId || creationId]?.kind === "import" ? operations[importViewId || creationId] : undefined;
+  const importPending = importStart !== "idle";
   const moreEntries = summary?.next_cursor !== null && summary?.next_cursor !== undefined
     ? <button type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more"}</button> : null;
   const cards = Object.values(operations).filter(item => item.project && ["conversation", "execute"].includes(item.kind) && (item.project.project_id === project?.project_id || active(item.run ? runStatuses[item.project.project_id + ":" + item.run.run_id]?.status || item.status : item.status))).filter((item,index,all) => !item.run || all.findIndex(other => other.project?.project_id === item.project?.project_id && other.run?.run_id === item.run?.run_id) === index);
@@ -671,7 +736,7 @@ export function App() {
     <header className="atlas-header"><button className="brand" aria-label="Main page" onClick={goMain}><img src={reference} alt="Corinthos" /></button></header>
     <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))}/> : <>
       <div className="atlas-scene"><AtlasCanvas projects={recent} selectedProjectId={project?.project_id || null} disabled={!projectAccess} onSelectMain={goMain} onSelectProject={selected => void resume(selected)} onSelectSlot={chooseSlot}/></div>
-      <section className="atlas-project-panel" aria-label={project ? "Project navigation" : "Atlas navigation"}>
+      <section className="atlas-project-panel atlas-surface" aria-label={project ? "Project navigation" : "Atlas navigation"}>
         {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={goMain}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button><button className="delete-project-action" disabled={!projectAccess || !project.managed} onClick={() => openManagement("delete")}>Delete Project</button><button disabled={!projectAccess || !project.managed} onClick={() => openManagement("repository")}>Repository</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count">{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / {ATLAS_CAPACITY} projects</span></p><button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!projectAccess || picking}>Resume Project</button></>}
         {recent.some(entry=>entry.atlas_slot===null) && <p className="destination">Existing projects outside the Atlas remain in the project list.<button type="button" onClick={()=>setShowRecent(value=>!value)} disabled={!projectAccess}>Existing projects</button></p>}
         {showRecent && <div className="recents" role="group" aria-label="All projects">{recent.map((entry, index) => <button key={entry.root + index} disabled={!entry.available || !projectAccess} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{!entry.available ? "Unavailable — choose another folder" : entry.import_error || entry.status === "failed" ? "Import incomplete" : entry.atlas_slot===null ? "Outside Atlas capacity" : entry.root}</small></button>)}<button className="choose-other" disabled={!projectAccess || picking} onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
@@ -681,6 +746,8 @@ export function App() {
       {picking && <p className="notice" role="status">Choose a local project folder. Cancel leaves the project unchanged.</p>}
       {notice && <p className="notice" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button></p>}
       {error && ready && <p className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}>×</button></p>}
+      {importPending && pendingImportOrigin.current?.background && <section className="notice" aria-label="Background import"><strong>Starting project import</strong><ImportProgress starting cancelling={importStart === "cancelling"}/><div className="button-row"><button onClick={()=>reopenImport()}>View import</button><button disabled={importStart === "cancelling"} onClick={()=>void cancelImport()}>Cancel import</button></div></section>}
+      {backgroundImports.map(identity => {const op=operations[identity]; return op && <section className="notice" key={identity} aria-label="Background import"><strong>{op.project?.name || "Project import"}</strong><ImportProgress operation={op}/>{op.error && <p>{op.error}</p>}<div className="button-row"><button onClick={()=>reopenImport(op)}>View import</button>{active(op.status) ? <button disabled={op.cancel_requested} onClick={()=>void cancelImport(op)}>Cancel import</button> : <>{op.status === "SUCCEEDED" && op.project && <button disabled={!projectAccess} onClick={()=>void selectProject(op.project)}>Open project</button>}<button onClick={()=>setBackgroundImports(previous=>previous.filter(value=>value!==identity))}>Dismiss import status</button></>}</div></section>;})}
       {importRecovery && <section className="notice" aria-label="Incomplete project import"><strong>Import incomplete · {importRecovery.project.name}</strong><p>{importRecovery.error}</p>{creationId && <p role="status">{operations[creationId]?.phase || "Working"}</p>}<div className="button-row"><button disabled={submitting || Boolean(creationId) || !projectAccess} onClick={() => void recoverImport("retry")}>Retry import</button>{importRecovery.project.status !== "ready" && <button disabled={submitting || Boolean(creationId)} onClick={() => void recoverImport("discard")}>Discard incomplete import</button>}</div></section>}
       {!projectAccess && ready && <section className="notice" role="status">{accessReason}<button onClick={openDefinitions}>Open Settings</button></section>}
       {Object.values(operations).filter(op=>op.kind==="provider" && active(op.status)).map(op=><section className="notice" key={op.operation_id} role="status"><span>{op.phase}</span><button onClick={()=>void cancelProviderOperation(op.operation_id)}>Cancel connection</button></section>)}
@@ -690,7 +757,7 @@ export function App() {
       <div className="atlas-chat-dock">{project && !projectAccess ? actions : <ConversationView compact key={currentConversation || scope.current} title={project ? `"${project.name}" project chat` : "Main Corinthos chat"} messages={conversation?.messages || []} busy={busy || !ready || !conversation || !executionAllowed} error={conversation?.omitted ? "Older messages were omitted from this bounded view." : undefined} onSend={message => void send(message)} onCancel={currentOperation ? () => void bridge.cancelOperation(currentOperation).then(rememberOperation).catch(failure => setError(errorText(failure))) : undefined} toolbar={toolbar} actions={actions}/>}</div>
     </>}
     </main>
-    {!showDefinitions && <footer className="atlas-footer"><button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button><button className="definitions-icon" aria-label="Settings" title="Settings" onClick={openDefinitions} disabled={!ready}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m9 3-.8 2.5-2.6.7-2 2 1.1 2.4-.7 2.7 1.2 2.4 2.6.4 1.6 2.1 2.7-.2 2.2 1.4 2.3-1.3.8-2.5 2.6-.7 1-2.5-1.4-2.2.2-2.7-2.1-1.6-.4-2.6-2.4-1.2-2.7.7L10.9 3Z"/><circle cx="12" cy="11" r="3"/></svg><span className="visually-hidden">Settings</span></button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Local" : "Connecting"}</small></footer>}
+    {!showDefinitions && <footer className="atlas-footer"><button className="update-button atlas-surface" onClick={() => {setError(""); setModal("update");}}>Update</button><button className="definitions-icon" aria-label="Settings" title="Settings" onClick={openDefinitions} disabled={!ready}><img src={settingsIcon} alt="" aria-hidden="true" /><span className="visually-hidden">Settings</span></button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Local" : "Connecting"}</small></footer>}
   </div>
   {modal && <Modal title={modal === "slot" ? "Add a project" : modal === "create" ? "Create Project" : modal === "import" ? "Import Project" : modal === "execute" ? `Execute Task — ${summaryProject}` : modal === "update" ? "Update Corinthos" : modal === "discard" ? "Discard isolated run" : modal === "restore" ? "Restore Project" : modal === "delete" ? `Delete Project ? ${managementProject?.name || "Project"}` : modal === "repository" ? `Repository ? ${managementProject?.name || "Project"}` : `${modal === "ideas" ? "Idea List" : "Task List"} — ${summaryProject}`} onClose={() => void closeModal()}>
     {error && <p role="alert">{error}</p>}
@@ -705,7 +772,17 @@ export function App() {
       {creationId && <p role="status">{operations[creationId]?.phase || "Preparing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}
       <div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess || Boolean(repositoryMode && repositoryMode!=="no_repo" && !repository)} type="submit">Create Project</button></div>
     </form>}
-    {modal === "import" && <form onSubmit={event => {event.preventDefault(); void importProject();}}><p className="destination">Repository: <span>{importPath}</span></p><label htmlFor="import-repository-mode">Repository mode</label><select id="import-repository-mode" value={repositoryMode || "repo_collaborator"} disabled={Boolean(creationId)} onChange={event=>setRepositoryMode(event.target.value as RepositoryMode)}>{(Object.keys(modeLabels) as RepositoryMode[]).map(mode=><option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select><p>{repositoryMode==="no_repo" ? "Corinthos copies ordinary source into its managed Repo Simulation. The original folder is preserved." : "The repository stays in this folder. Corinthos stores project context and workflow history separately."}</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} />{creationId && <p role="status">{operations[creationId]?.phase || "Importing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>Import selected project</button></div></form>}
+    {modal === "import" && <form onSubmit={event => {event.preventDefault(); void importProject();}}>
+      {viewedImport || importPending ? <>
+        <p className="destination">{viewedImport?.project?.name || "Project import"}{viewedImport?.project?.root && <span> · {viewedImport.project.root}</span>}</p>
+        {viewedImport?.error && <p role="alert">{viewedImport.error}</p>}
+        <ImportProgress operation={viewedImport} starting={importPending && !viewedImport} cancelling={importStart === "cancelling"}/>
+        <div className="button-row">{active(viewedImport?.status) || importPending ? <><button type="button" disabled={importStart === "cancelling" || viewedImport?.cancel_requested} onClick={()=>void cancelImport(viewedImport)}>Cancel import</button><button type="button" onClick={()=>void closeModal()}>Continue in background</button></> : <><button type="button" onClick={()=>void closeModal()}>Close</button>{viewedImport?.status === "SUCCEEDED" && viewedImport.project ? <button type="button" disabled={!projectAccess} onClick={()=>{setModal(null);void selectProject(viewedImport.project);}}>Open project</button> : viewedImport?.project && <button type="button" disabled={Boolean(creationId) || !projectAccess} onClick={()=>void recoverImport("retry",viewedImport.project || undefined)}>Retry import</button>}</>}</div>
+      </> : <>
+        <p className="destination">Repository: <span>{importPath}</span></p><label htmlFor="import-repository-mode">Repository mode</label><select id="import-repository-mode" value={repositoryMode || "repo_collaborator"} disabled={Boolean(creationId)} onChange={event=>setRepositoryMode(event.target.value as RepositoryMode)}>{(Object.keys(modeLabels) as RepositoryMode[]).map(mode=><option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select><p>{repositoryMode==="no_repo" ? "Corinthos copies ordinary source into its managed Repo Simulation. The original folder is preserved." : "The repository stays in this folder. Corinthos stores project context and workflow history separately."}</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} /><div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>Import selected project</button></div>
+      </>}
+    </form>}
+
     {["delete","restore","repository"].includes(modal) && !projectAccess && <p role="alert">{accessReason}</p>}
     {modal === "delete" && projectAccess && managementProject && <DeleteProject project={managementProject} operations={operations} onOperation={rememberManagementOperation} onClose={()=>setModal(null)}/>}
     {modal === "repository" && projectAccess && managementProject && <RepositoryProject project={managementProject} operations={operations} onOperation={rememberManagementOperation}/>}

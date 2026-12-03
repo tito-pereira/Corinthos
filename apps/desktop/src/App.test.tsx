@@ -597,7 +597,7 @@ describe("project GUI and Settings",()=>{
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
     expect(host.textContent).toContain("Main Corinthos chat");
   });
-  it.each(["create","import"])("cancels a delayed %s start from its closed dialog",async(kind)=>{
+  it.each(["create"])("cancels a delayed %s start from its closed dialog",async(kind)=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let finishStart:(value:unknown)=>void=()=>undefined;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
@@ -611,6 +611,119 @@ describe("project GUI and Settings",()=>{
     await act(async()=>{const operation={operation_id:"late-op",kind,status:"RUNNING",phase:"Starting",project:null,run:null};finishStart({ok:true,value:kind==="create"?operation:{operation}});await new Promise(resolve=>setTimeout(resolve,0));});
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.operation.cancel"&&call[1].params.operation_id==="late-op")).toBe(true);
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+  });
+  it("keeps an active import running in the background with its percentage and reopens it without redispatch",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let operation={operation_id:"background-import",kind:"import",status:"RUNNING",phase:"Analyzing project",progress_percent:60,project:null as typeof project|null,run:null};
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return{ok:true,value:{operation}};
+      if(args?.method==="gui.operation.get")return{ok:true,value:operation};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog] [role=progressbar]")?.getAttribute("aria-valuenow")).toBe("60");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Analyzing project");
+    await click("Continue in background");
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    expect(host.querySelector("[aria-label='Background import']")?.textContent).toContain("60%");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.operation.cancel")).toBe(false);
+    await click("View import");
+    expect(host.querySelector("[role=dialog] [role=progressbar]")?.getAttribute("aria-valuenow")).toBe("60");
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.import")).toHaveLength(1);
+    await click("Close dialog");await click("Update");
+    operation={...operation,status:"SUCCEEDED",phase:"Import complete",progress_percent:100,project};
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+    expect(host.querySelector("[data-page=main]")).not.toBeNull();
+    await click("Close dialog");await click("View import");
+    expect(host.querySelector("[role=dialog] [role=progressbar]")?.getAttribute("aria-valuenow")).toBe("100");
+    expect(host.querySelector("[role=dialog] [role=progressbar]")?.getAttribute("aria-busy")).toBe("false");
+  });
+  it("retains an import whose start response arrives after its dialog closed",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finishStart:(value:unknown)=>void=()=>undefined;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return new Promise(resolve=>{finishStart=resolve;});
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Close dialog");await click("Update");
+    await act(async()=>{finishStart({ok:true,value:{operation:{operation_id:"late-import",kind:"import",status:"RUNNING",phase:"Preparing graph",progress_percent:30,project:null,run:null}}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.operation.cancel")).toBe(false);
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+    await click("Close dialog");await click("View import");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("30%");
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.import")).toHaveLength(1);
+  });
+  it("keeps explicit import cancellation separate, including while its start is pending",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finishStart:(value:unknown)=>void=()=>undefined;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return new Promise(resolve=>{finishStart=resolve;});
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:"cancel-import",kind:"import",status:"CANCELLED",phase:"Cancelled",progress_percent:0,project:null,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Cancel import");await click("Close dialog");await click("Update");
+    await act(async()=>{finishStart({ok:true,value:{operation:{operation_id:"cancel-import",kind:"import",status:"RUNNING",phase:"Starting",progress_percent:0,project:null,run:null}}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.operation.cancel"&&call[1].params.operation_id==="cancel-import")).toHaveLength(1);
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+  });
+  it("retains a hidden import failure and its retry on the original project",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let failed=false;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:args.params.action==="retry"?"retried-background":"failed-background",kind:"import",status:"RUNNING",phase:"Analyzing project",progress_percent:60,project,run:null}}};
+      if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:"failed-background",kind:"import",status:failed?"FAILED":"RUNNING",phase:"Analyzing project",progress_percent:60,project,run:null,error:failed?"Analysis unavailable":undefined}};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await act(async()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    await click("Update");failed=true;
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+    await click("Close dialog");
+    expect(host.querySelector("[aria-label='Incomplete project import']")?.textContent).toContain("Analysis unavailable");
+    await click("Retry import");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import"&&call[1].params.action==="retry"&&call[1].params.project.project_id===project.project_id)).toBe(true);
+  });
+  it("queues cancellation for a retry started from a reopened terminal import",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finishStart:(value:unknown)=>void=()=>undefined;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return new Promise(resolve=>{finishStart=resolve;});
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{operation_id:args.params.operation_id,kind:"import",status:"CANCELLED",phase:"Cancelled",project,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+    await click("Close dialog");
+    await act(async()=>{finishStart({ok:true,value:{operation:{operation_id:"old-import",kind:"import",status:"FAILED",phase:"Analysis failed",progress_percent:60,project,run:null,error:"Analysis unavailable"}}});await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("View import");
+    await act(async()=>{Array.from(host.querySelectorAll<HTMLButtonElement>("[role=dialog] button")).find(node=>node.textContent==="Retry import")!.click();await Promise.resolve();});
+    expect(host.querySelector("[role=dialog] [role=progressbar]")?.getAttribute("aria-valuenow")).toBe("0");
+    await click("Cancel import");await click("Close dialog");
+    await act(async()=>{finishStart({ok:true,value:{operation:{operation_id:"new-import",kind:"import",status:"RUNNING",phase:"Starting",project,run:null}}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.operation.cancel").map(call=>call[1].params.operation_id)).toEqual(["new-import"]);
+  });
+  it("does not navigate on a hidden retry's direct project response",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finishRetry:(value:unknown)=>void=()=>undefined;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return args.params.action==="retry" ? new Promise(resolve=>{finishRetry=resolve;}) : {ok:true,value:{operation:{operation_id:"failed-import",kind:"import",status:"FAILED",phase:"Analysis",project,run:null,error:"Analysis unavailable"}}};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+    await click("Retry import");await click("Update");
+    await act(async()=>{finishRetry({ok:true,value:{project}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+    expect(host.querySelector("[data-page=main]")).not.toBeNull();
   });
   it("retains a delayed execution without closing the replacement dialog",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;

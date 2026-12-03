@@ -39,12 +39,13 @@
 .buttons button:focus-visible { outline: 2px solid #333; outline-offset: 3px; }
 .composerNote { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; margin: 8px 4px 0; line-height: 1.4; }
 .compact { height: auto; padding: 0; justify-content: flex-end; }
-.compactToolbar { display: grid; grid-template-columns: minmax(96px, 1fr) minmax(0, auto) minmax(96px, 1fr); align-items: center; gap: 8px; margin-bottom: 8px; padding: 0 4px; color: var(--muted, #777); font-size: 10px; }
-.compactToolbar .toolbar { min-width: 0; margin: 0; }
-.compactToolbar h1 { margin: 0; color: inherit; font-size: inherit; font-weight: 500; letter-spacing: 0; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.compactToolbar button { justify-self: end; padding: 4px 0; border: 0; background: transparent; color: inherit; font-size: inherit; white-space: nowrap; }
+.compactToolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 8px; padding: 0 4px; color: var(--muted, #777); font-size: 10px; }
+.compactToolbar .toolbar { justify-self: start; min-width: 0; margin: 0; padding: 7px 10px; }
+.compactToolbar h1 { min-width: 0; margin: 0; padding: 7px 10px; color: inherit; font-size: inherit; font-weight: 500; letter-spacing: 0; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.compactToolbar button { justify-self: end; padding: 7px 10px; color: inherit; font-size: inherit; white-space: nowrap; }
 .compact .body { flex: none; max-height: min(40vh, 350px); margin-bottom: 10px; padding: 12px; border: 1px solid #e0e0e0; border-radius: 16px; background: #ffffffed; backdrop-filter: blur(16px); box-shadow: 0 8px 28px #00000008; }
 .compact .welcome { margin-bottom: 0; }
 .compact .messages { padding-bottom: 0; }
 .visuallyHidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 @media (max-width: 760px) { .message { padding: 12px; } .composer { gap: 6px; padding: 9px; } .buttons { max-width: 90px; } .buttons button { padding: 8px 12px; } .composerNote { font-size: 10px; } .compact .body { max-height: 34vh; } }
+@media (max-width: 620px) { .compactToolbar { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; } .compactToolbar h1 { grid-column: 1 / -1; grid-row: 1; justify-self: center; max-width: 100%; } .compactToolbar .toolbar, .compactToolbar button { grid-row: 2; padding: 6px 8px; } }
