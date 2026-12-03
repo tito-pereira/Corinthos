@@ -38,7 +38,7 @@
     {
       "path": ".agents/skills/codemaster/SKILL.md",
       "source_sha256": "d958e0f462a54c0b23f8fd5f63838a296b3fca620acc208ebce6fc497973db4d",
-      "sha256": "73f1115778f111991beb20a3583176e8b12be48729743e1b3529753779aa1d6b"
+      "sha256": "f3302b6b6db3a917fa519f690aa063431c05a98723f80f085375ded404b17e29"
     },
     {
       "path": ".agents/skills/create-feature/SKILL.md",
@@ -48,7 +48,7 @@
     {
       "path": ".agents/skills/create-project/SKILL.md",
       "source_sha256": "0c8a3a3355b34e8f8c2d58f6a388f630d82d9bb378992dd452ce0f3de3a562d0",
-      "sha256": "feaa19cd74fc1d4a8a37d414069e88d4c36e457fa3e1fc2d0cc0e1933fbc5db1"
+      "sha256": "e14ab887329a8aa9c1007c71dad4ce4da60fe6cbe12913497e2a4f9e84f682b5"
     },
     {
       "path": ".agents/skills/create-steps-list/SKILL.md",
@@ -86,7 +86,7 @@
       "path": ".agents/skills/import-project/SKILL.md",
       "origin": "corinthos-native",
       "source_sha256": "f0b19261f8f9ae571acfe061a0fe9826b62c75834a79731c01a1df1304788468",
-      "sha256": "f0b19261f8f9ae571acfe061a0fe9826b62c75834a79731c01a1df1304788468"
+      "sha256": "1a7a85c06c741b3a5545f31885a39972a4f289350b254230e298cb873749c81a"
     },
     {
       "path": ".agents/skills/orchestrator/SKILL.md",

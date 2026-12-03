@@ -34,7 +34,7 @@ def test_arbitrary_internal_source_cannot_claim_managed_local_kind(tmp_path):
     root = Path(project["root"])
     provision_local_source(root)
     foreign = Path(catalog.create("Other")["root"]) / "agents/Repo Simulation"
-    foreign.mkdir()
+    assert foreign.is_dir()
     store = EngineStore(root)
     with store.connect() as db:
         db.execute("UPDATE engine_meta SET value=? WHERE key='repository'", (str(foreign),))
@@ -46,9 +46,13 @@ def test_unowned_existing_source_contents_are_preserved(tmp_path):
     project = ProjectCatalog(tmp_path / "Corinthos").create("Local")
     root = Path(project["root"])
     local = root / "agents/Repo Simulation"
-    local.mkdir()
     valuable = local / "keep.txt"
     valuable.write_text("authored", encoding="utf-8")
+    store = EngineStore(root)
+    (store.base / "managed-source.json").unlink()
+    with store.connect() as db:
+        db.execute("UPDATE engine_meta SET value='' WHERE key='repository'")
+        db.execute("UPDATE engine_meta SET value='external' WHERE key='source_kind'")
     with pytest.raises(ValueError, match="unowned"):
         provision_local_source(root)
     assert valuable.read_text(encoding="utf-8") == "authored"

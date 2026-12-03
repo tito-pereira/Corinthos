@@ -58,3 +58,44 @@ def test_standalone_cli_and_shared_queries_use_the_same_project(tmp_path, capsys
     assert json.loads(capsys.readouterr().out)["items"][0]["id"] == group["id"]
     assert standalone(["task", "remove", *root, "--id", "unknown"]) == 1
     assert "Unknown task" in capsys.readouterr().err
+
+
+def test_cli_hides_archived_work_and_exposes_authorization_explicitly(
+    tmp_path, capsys, monkeypatch
+):
+    from corinthos.engine import api
+    from corinthos.engine.store import EngineStore
+
+    store = EngineStore.initialize(tmp_path)
+    idea = store.add("idea", title="Original")
+    group = store.add("group", idea_id=idea["id"], title="Archived", worktree=str(tmp_path))
+    store.update("group", group["id"], status="archived")
+    root = ["--root", str(tmp_path)]
+    assert standalone(["get-groups", *root]) == 0
+    assert json.loads(capsys.readouterr().out)["items"] == []
+    assert standalone(["get-groups", *root, "--include-archived"]) == 0
+    assert json.loads(capsys.readouterr().out)["items"][0]["id"] == group["id"]
+    received = []
+    monkeypatch.setattr(
+        api,
+        "authorize_integrations",
+        lambda path, ids: received.extend(ids) or {"status": "success"},
+    )
+    assert standalone(["authorize-integrations", *root, "--candidate", "tested-candidate"]) == 0
+    assert received == ["tested-candidate"]
+
+
+@pytest.mark.parametrize("status", ["blocked", "merged_unverified", "merge_outcome_unknown"])
+def test_authorization_cli_returns_failure_for_unverified_completion(
+    tmp_path, capsys, monkeypatch, status
+):
+    from corinthos.engine import api
+
+    monkeypatch.setattr(api, "authorize_integrations", lambda root, ids: {"status": status})
+    assert (
+        standalone(
+            ["authorize-integrations", "--root", str(tmp_path), "--candidate", "tested-candidate"]
+        )
+        == 2
+    )
+    assert json.loads(capsys.readouterr().out)["status"] == status

@@ -7,6 +7,17 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 const project: ProjectRef = {root: "C:/original", project_id: "origin", workspace_format: 1, name: "Original", description: ""};
 beforeEach(() => invoke.mockReset());
 describe("current GUI contracts", () => {
+  it("binds lifecycle, repository modes and candidate pages to explicit project identity", async () => {
+    invoke.mockResolvedValue({ok:true,value:{}});
+    await bridge.createProject("Local","Purpose",undefined,undefined,3,"no_repo");
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.create",params:{name:"Local",description:"Purpose",atlas_slot:3,repository_mode:"no_repo"}});
+    await bridge.lifecycle(project,"restore",{strategy:"update",repository:"C:/Relinked",atlas_slot:3});
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.lifecycle",params:{project,action:"restore",strategy:"update",repository:"C:/Relinked",atlas_slot:3}});
+    await bridge.integrations(project,42);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.integrations.get",params:{project,cursor:42}});
+    await bridge.authorizeIntegrations(project,["tested-candidate"]);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.integrations.authorize",params:{project,candidate_ids:["tested-candidate"]}});
+  });
   it("loads all Atlas projects and binds creation/import to the selected cell", async () => {
     invoke.mockResolvedValue({ok:true,value:{projects:[],base:"C:/Projects",capacity:48}});
     await bridge.atlas();

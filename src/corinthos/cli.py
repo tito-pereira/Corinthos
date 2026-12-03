@@ -30,6 +30,12 @@ def main(argv=None):
             "analyze",
             "validate",
             "testing",
+            "trashed",
+            "trash",
+            "restore-inspect",
+            "restore",
+            "purge",
+            "repository",
         }
     ):
         from corinthos.project_cli import main as project_main

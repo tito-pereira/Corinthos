@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import UUID
@@ -40,10 +40,19 @@ Low:
 
 def projects_list():
     recent = read_state("recent-projects.json", {"version": 1, "projects": []}).get("projects", [])
+    catalog = ProjectCatalog()
+    hidden = {
+        row["project_id"]
+        for row in catalog.list(include_trashed=True)
+        if row["lifecycle"] != "active"
+    }
+    recent = [
+        row for row in recent if isinstance(row, dict) and row.get("project_id") not in hidden
+    ]
     known = {row.get("project_id") for row in recent if isinstance(row, dict)}
     rows = [
         *recent,
-        *(project for project in ProjectCatalog().list() if project["project_id"] not in known),
+        *(project for project in catalog.list() if project["project_id"] not in known),
     ]
     return {"projects": rows[:64]}
 
@@ -148,6 +157,9 @@ def read_project(root):
         "import_stage": metadata.get("import_stage") or None,
         "import_job_id": metadata.get("import_job_id") or None,
         "catalog_home": marker["catalog_home"],
+        "lifecycle": metadata.get("lifecycle", "active"),
+        "repository_mode": store.repository_mode,
+        "source_kind": store.source_kind,
     }
 
 
@@ -171,6 +183,9 @@ class ProjectCatalog:
                 "CREATE TABLE IF NOT EXISTS atlas_registered_projects("
                 "project_id TEXT PRIMARY KEY,root TEXT NOT NULL,name TEXT NOT NULL,"
                 "workspace_format INTEGER NOT NULL);"
+                "CREATE TABLE IF NOT EXISTS project_lifecycle("
+                "project_id TEXT PRIMARY KEY,state TEXT NOT NULL DEFAULT 'active',"
+                "trashed_at TEXT,previous_status TEXT,clues TEXT,source_updated INTEGER DEFAULT 0);"
             )
 
     @contextmanager
@@ -186,7 +201,13 @@ class ProjectCatalog:
 
     def _rows(self):
         with self._connect() as db:
-            return [dict(row) for row in db.execute("SELECT * FROM projects ORDER BY rowid")]
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT p.*,COALESCE(l.state,'active') AS lifecycle FROM projects p "
+                    "LEFT JOIN project_lifecycle l ON p.project_id=l.project_id ORDER BY p.rowid"
+                )
+            ]
 
     def _root(self, project_id):
         return self.directory / _id(project_id)
@@ -202,24 +223,52 @@ class ProjectCatalog:
             raise ValueError("The protected Corinthos engine cannot be a project repository.")
         return str(path)
 
-    def get(self, project_id):
+    def get(self, project_id, include_trashed=False):
         project_id = _id(project_id)
         rows = [row for row in self._rows() if row["project_id"] == project_id]
         if not rows:
             raise ValueError("Unknown managed project identity.")
         if Path(rows[0]["root"]) != self._root(project_id):
             raise ValueError("Catalog entry is outside its owned project directory.")
-        project = read_project(rows[0]["root"])
+        if not include_trashed and rows[0]["lifecycle"] != "active":
+            raise ValueError("Project is in Trash or a lifecycle operation; restore it first.")
+        try:
+            project = read_project(rows[0]["root"])
+        except (ValueError, OSError, sqlite3.DatabaseError):
+            if not include_trashed or rows[0]["lifecycle"] == "active":
+                raise
+            return {
+                "project_id": project_id,
+                "root": rows[0]["root"],
+                "name": rows[0]["name"],
+                "description": "",
+                "repository": None,
+                "status": "unavailable",
+                "import_error": "Managed project is unavailable.",
+                "lifecycle": rows[0]["lifecycle"],
+                "catalog_home": str(self.home),
+            }
         if Path(project["catalog_home"]) != self.home:
             raise ValueError("Managed project belongs to another catalog.")
+        if not include_trashed and project["lifecycle"] != "active":
+            raise ValueError("Project is in Trash or a lifecycle operation; restore it first.")
+        project["lifecycle"] = (
+            rows[0]["lifecycle"] if rows[0]["lifecycle"] != "active" else project["lifecycle"]
+        )
         return project
 
-    def list(self):
+    def list(self, include_trashed=False):
         values = []
         for row in self._rows():
+            if not include_trashed and row["lifecycle"] != "active":
+                continue
             try:
-                values.append(self.get(row["project_id"]))
+                project = self.get(row["project_id"], include_trashed=True)
+                if include_trashed or project["lifecycle"] == "active":
+                    values.append(project)
             except (ValueError, OSError, sqlite3.DatabaseError):
+                if not include_trashed and row["lifecycle"] != "active":
+                    continue
                 values.append(
                     {
                         "project_id": row["project_id"],
@@ -229,23 +278,29 @@ class ProjectCatalog:
                         "repository": None,
                         "status": "unavailable",
                         "import_error": "Managed project is unavailable.",
+                        "lifecycle": row["lifecycle"],
                     }
                 )
         return values
 
     def _atlas_projects(self):
         projects = self.list()
+        hidden = {
+            row["project_id"]
+            for row in self.list(include_trashed=True)
+            if row["lifecycle"] != "active"
+        }
         known = {project["project_id"] for project in projects}
         recent = read_state("recent-projects.json", {"version": 1, "projects": []})
         with self._connect() as db:
-            for identity in known:
+            for identity in known | hidden:
                 db.execute("DELETE FROM atlas_registered_projects WHERE project_id=?", (identity,))
             for project in recent.get("projects", []):
                 if (
                     not isinstance(project, dict)
                     or not isinstance(project.get("project_id"), str)
                     or not isinstance(project.get("root"), str)
-                    or project["project_id"] in known
+                    or project["project_id"] in known | hidden
                 ):
                     continue
                 # Discarded managed imports remain outside the registered catalog.
@@ -266,6 +321,7 @@ class ProjectCatalog:
             projects.extend(
                 {**dict(row), "description": ""}
                 for row in db.execute("SELECT * FROM atlas_registered_projects ORDER BY rowid")
+                if row["project_id"] not in hidden
             )
         return projects
 
@@ -387,7 +443,16 @@ class ProjectCatalog:
                 pass
         return store
 
-    def create(self, name, description="", repository=None, project_id=None, *, atlas_slot=None):
+    def create(
+        self,
+        name,
+        description="",
+        repository=None,
+        project_id=None,
+        *,
+        atlas_slot=None,
+        repository_mode=None,
+    ):
         _text(name, "project name", 255, empty=False)
         _text(description, "project description")
         atlas_slot = self._atlas_slot(atlas_slot)
@@ -402,6 +467,10 @@ class ProjectCatalog:
                     else row["name"].casefold() == name.casefold()
                 )
             ]
+            if any(row["lifecycle"] != "active" for row in existing):
+                raise ValueError(
+                    "A project with this identity/name is in Trash; restore it explicitly."
+                )
             if not existing and repository:
                 matching = {
                     p["project_id"]
@@ -432,6 +501,12 @@ class ProjectCatalog:
                 raise ValueError("Project already has another repository; use explicit relink.")
             if repository:
                 _set_metadata(store, repository=repository)
+            from corinthos.repositories import configure_repository
+
+            mode = repository_mode or ("repo_collaborator" if repository else None)
+            if not existing or repository_mode is not None:
+                configure_repository(root, mode or "no_repo", repository=repository)
+                store = EngineStore(root)
             with self._connect() as db:
                 db.execute(
                     "INSERT OR IGNORE INTO projects VALUES(?,?,?,?)",
@@ -449,6 +524,16 @@ class ProjectCatalog:
         repository = self._repository(repository)
         store = EngineStore(root)
         with file_lock(store.base / "run.lock", blocking=False):
+            from corinthos.repositories import configure_repository
+
+            configure_repository(
+                root,
+                store.repository_mode
+                if store.repository_mode != "no_repo"
+                else "repo_collaborator",
+                repository,
+                locked=True,
+            )
             previous = str(store.repository) if store.repository else ""
             with store.connect() as db:
                 db.execute(
@@ -478,37 +563,101 @@ class ProjectCatalog:
         )
 
     def import_project(
-        self, repository, name=None, description="", analyzer=None, *, atlas_slot=None
+        self,
+        repository,
+        name=None,
+        description="",
+        analyzer=None,
+        *,
+        atlas_slot=None,
+        repository_mode=None,
     ):
         """Import without source writes; analyzer runs while Python owns run.lock."""
         repository = self._repository(repository)
         _text(description, "project description")
         project = self._matching_repository(repository)
+        if any(
+            row.get("repository") == repository and row.get("lifecycle") != "active"
+            for row in self.list(include_trashed=True)
+        ):
+            raise ValueError(
+                "This repository belongs to a project in Trash; restore it explicitly."
+            )
         newly_created = project is None
         if project is None:
             reserved_id = new_id()
             project = self.create(
                 name or Path(repository).name,
                 description,
-                repository,
+                None if repository_mode == "no_repo" else repository,
                 project_id=reserved_id,
                 atlas_slot=atlas_slot,
+                repository_mode=repository_mode,
             )
             newly_created = project["project_id"] == reserved_id
+            if repository_mode == "no_repo":
+                from corinthos.lifecycle import seed_local_source
+
+                seed_local_source(project, Path(repository))
         return self._import(project, analyzer, newly_created=newly_created)
 
     def retry_import(self, project_id, analyzer=None):
         project = self.get(project_id)
         if not project["repository"]:
             raise ValueError("Relink the missing repository before retrying import.")
-        self._repository(project["repository"])
+        if project.get("source_kind") != "managed-local":
+            self._repository(project["repository"])
         return self._import(project, analyzer)
 
-    def _import(self, project, analyzer, *, newly_created=False):
+    def trashed(self):
+        return [row for row in self.list(include_trashed=True) if row.get("lifecycle") != "active"]
+
+    def trash(self, project_id, *, exclude_operation=None):
+        from corinthos.lifecycle import trash
+
+        return trash(self, project_id, exclude_operation=exclude_operation)
+
+    def inspect_restore(self, project_id, repository=None, *, cancelled=lambda: False):
+        from corinthos.lifecycle import inspect_restore
+
+        return inspect_restore(self, project_id, repository, cancelled=cancelled)
+
+    def restore(
+        self,
+        project_id,
+        strategy="maintain",
+        repository=None,
+        atlas_slot=None,
+        analyzer=None,
+        *,
+        cancelled=lambda: False,
+        phase=None,
+        exclude_operation=None,
+    ):
+        from corinthos.lifecycle import restore
+
+        return restore(
+            self,
+            project_id,
+            strategy,
+            repository,
+            atlas_slot,
+            analyzer,
+            cancelled=cancelled,
+            phase=phase,
+            exclude_operation=exclude_operation,
+        )
+
+    def purge(self, project_id, *, exclude_operation=None):
+        from corinthos.lifecycle import purge
+
+        return purge(self, project_id, exclude_operation=exclude_operation)
+
+    def _import(self, project, analyzer, *, newly_created=False, locked=False):
         store = EngineStore(project["root"])
         with (
-            file_lock(store.base / "project.lock", blocking=False),
-            file_lock(store.base / "run.lock", blocking=False),
+            nullcontext() if locked else file_lock(store.base / "project.lock", blocking=False),
+            nullcontext() if locked else file_lock(store.base / "run.lock", blocking=False),
         ):
             self._recover_import(store)
             previous = _metadata(store)
@@ -534,7 +683,10 @@ class ProjectCatalog:
                     raise ValueError(
                         "Project analysis is required; retry when an analyzer is available."
                     )
-                result = analyzer(read_project(store.root))
+                supplied = read_project(store.root)
+                if locked:
+                    supplied["_restoring_analysis"] = True
+                result = analyzer(supplied)
                 documents, metadata = self._documents(result)
                 _set_metadata(store, import_stage="publication")
                 proposals = self._publish(store, job, documents)
@@ -556,7 +708,7 @@ class ProjectCatalog:
                         (now(), message, job),
                     )
                 _set_metadata(store, status=status, import_stage="failed", import_error=message)
-        return self.get(project["project_id"])
+        return self.get(project["project_id"], include_trashed=locked)
 
     def _recover_import(self, store):
         metadata = _metadata(store)

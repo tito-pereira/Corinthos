@@ -18,7 +18,7 @@ The standalone console accepts `corinthos engine ...` and `corinthos-engine ...`
 
 ## Project records
 
-For the managed architecture, start with an external repository and keep the returned project root and identity:
+For the managed architecture, import an external repository or create a No Repo project, and keep the returned project root and identity:
 
 ```text
 corinthos project import --repository REPOSITORY --description "Project purpose"
@@ -44,7 +44,7 @@ corinthos engine decision add --root PROJECT --title "Technical choice" --descri
 
 The idea -> group -> ordered task hierarchy has no additional step level. Groups use explicit working directories; parallel execution requires independent worktrees. SQLite owns mutable lists, task definitions, attempts and report histories. Project knowledge can remain in ordinary `context/PROJECT.md`, `context/ARCHITECTURE.md`, `context/CURRENT_STATE.md`, README and development guidance.
 
-Core state lives below `context_agents/corinthos/engine/`. Keep its application database when backing up durable plans/history; generated Markdown files alone are not a complete restore. Checkpoints serve execution recovery, while graph artifacts are rebuildable derived context. Earlier numbered Markdown lists are not imported automatically.
+Legacy core state lives below `context_agents/corinthos/engine/`; managed projects use `agents/state/`. Keep its application database when backing up durable plans/history; generated Markdown files alone are not a complete restore. Checkpoints serve execution recovery, while graph artifacts are rebuildable derived context. Earlier numbered Markdown lists are not imported automatically.
 
 ## Use a skill manually
 
@@ -105,7 +105,9 @@ corinthos engine codemaster --root PROJECT --group GROUP_ID --provider codex
 corinthos engine integrate --root PROJECT --group GROUP_ID --provider codex --local
 ```
 
-The full pipeline plans empty groups, executes ordered tasks, validates group code without merging, publishes pull requests through an authenticated GitHub CLI, and serially tests merge candidates against the current remote base before normal non-force publication. It preserves the external source checkout and complete attempt histories. Configure Git identity/remotes, paid native provider access, model tiers and testing/checks.json first; missing publication/check capabilities produce a retained blocked outcome. `--local` validates without pushing or creating a pull request. It is not evidence of a remote merge.
+The full pipeline plans empty groups, executes ordered tasks and serially tests/assesses exact candidates before publication. Repo Collaborator creates one PR per group and awaits its maintainer. Repo Owner retains `awaiting_authorization` candidates; inspect them with `corinthos engine integrations --root PROJECT`, then use `authorize-integrations --candidate CANDIDATE_ID` only with the user's explicit merge authorization. GitHub permissions/rules still apply. No Repo fast-forwards its owned actual local Git main to the tested candidate without GitHub. All modes preserve complete attempt histories and require paid provider access, model tiers and configured checks. `--local` validates without pushing or changing main, including No Repo.
+
+The standalone distribution also includes `project trash`, `trashed`, `restore-inspect`, `restore --strategy maintain|update`, `purge --confirm` and `repository get|set|verify|connect`. See [managed project lifecycle and repository policy](managed-projects.md) before Update or permanent deletion. Archived groups/tasks stay in SQL history and are omitted from active CLI lists; `--include-archived` includes them explicitly.
 
 For the task loop alone:
 

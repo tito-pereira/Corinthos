@@ -28,10 +28,13 @@ def test_add_idea_is_project_bound_and_immediately_visible_with_decisions(projec
     assert result["ok"], result
     idea = result["value"]
     assert store.get("idea", idea["id"]) == {
-        "id": idea["id"], "title": "New capability", "description": "User's next idea"
+        "id": idea["id"],
+        "title": "New capability",
+        "description": "User's next idea",
     }
     assert gui.summary(project, "ideas")["items"] == [
-        "New capability: User's next idea", "Keep history: An existing decision"
+        "New capability: User's next idea",
+        "Keep history: An existing decision",
     ]
     assert store.list("group") == []
     assert store.list("task") == []

@@ -88,7 +88,9 @@ def test_lists_are_sqlite_backed_and_selected_groups_only_are_dispatched(
     other = tmp_path / "other"
     other.mkdir()
     two = store.add("group", title="Second", idea_id=idea["id"], worktree=str(other))
-    assert "Keep SQLite" in gui.summary(project, "ideas")["items"][0]
+    ideas = gui.summary(project, "ideas")["items"]
+    assert "Build" in ideas
+    assert "Keep SQLite: Confirmed decision" in ideas
     assert len(gui.summary(project, "tasks")["groups"]) == 2
     seen = []
 

@@ -69,6 +69,8 @@ def _supporting(root, budget):
     omitted = False
 
     def failed(error):
+        if managed and isinstance(error, FileNotFoundError) and Path(error.filename) == directory:
+            return
         raise IntegrityError("Cannot read supporting project context.") from error
 
     try:
@@ -221,7 +223,7 @@ def pending_groups(root):
         return [
             row
             for row in EngineStore(root).list("group")
-            if row["status"] not in {"integrated", "completed"}
+            if row["status"] not in {"integrated", "completed", "archived"}
         ]
     text = _read(root / "task/implementation-groups.md")
     if not text or not text.strip():
@@ -354,6 +356,7 @@ def summary(root, kind, cursor=0):
             rows = [
                 {"id": row["id"], "title": row["title"], "status": row["status"]}
                 for row in EngineStore(root).list("group")
+                if row["status"] != "archived"
             ]
         else:
             rows = [
@@ -393,6 +396,7 @@ def summary(root, kind, cursor=0):
             "integrated",
             "completed",
             "Implemented",
+            "archived",
         }
         if eligible:
             result["groups"].append({**row, "title": _clip(row["title"], 600)})

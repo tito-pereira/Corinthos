@@ -27,6 +27,7 @@ beforeEach(() => {
       :args?.method==="gui.open"?project
       :args?.method==="gui.conversation.open"?{conversation_id:args.params.project?"project-conversation":"main-conversation",kind:args.params.project?"project":"main",project:args.params.project,messages:[],omitted:0}
       :args?.method==="gui.runs"?{runs:[]}
+      :args?.method==="gui.trash"?{projects:[],total:0,next_cursor:null,revision:"empty"}
       :args?.method==="gui.summary"?{kind:args.params.kind,empty:true,items:[]}
       :args?.method==="gui.execute"?{empty:true,message:"No Tasks Yet"}
       :args?.method==="update.status"?{phase:"UNSUPPORTED",installed_version:"0.1.0",candidate_version:null,message:"Source preview",progress:0,error:null,can_start:false,can_finish:false}:{};
@@ -44,6 +45,53 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   await click(action);
 }
 describe("project GUI and Settings",()=>{
+  it("keeps Restore Project visible and disabled when Trash is empty",async()=>{
+    await render();await click("Open slot 13");
+    expect(button("Restore Project").disabled).toBe(true);
+    expect(button("Create Project").disabled).toBe(false);
+    expect(button("Import Project").disabled).toBe(false);
+  });
+  it("shows a Trash loading failure instead of treating it as empty",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.trash"?{ok:false,error:"Trash database unavailable"}:normalInvoke(command,args));
+    await render();await click("Open slot 13");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Trash database unavailable");
+    expect(button("Restore Project").disabled).toBe(true);
+    expect(button("Retry Trash status").disabled).toBe(false);
+  });
+  it("restores the original trashed identity into the clicked Atlas cell",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    const retained={...project,project_id:"retained-project",name:"Retained",managed:true,repository_mode:"repo_collaborator",lifecycle:"trashed"};
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.trash")return{ok:true,value:{projects:[retained],total:1,next_cursor:null,revision:"trash"}};
+      if(args?.method==="gui.lifecycle")return{ok:true,value:{operation_id:args.params.action,kind:"lifecycle",status:"SUCCEEDED",phase:"Complete",project:args.params.action==="restore"?{...retained,lifecycle:"active"}:null,run:null,result:args.params.action==="inspect"?{action:"inspect",inspection:{identified:true,mode:"repo_collaborator",repository:"C:/Source",local_head:"same",remote_head:"same",update_available:false}}:{action:"restore",project_id:retained.project_id}}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Open slot 20");await click("Restore Project");
+    await act(async()=>{host.querySelector<HTMLButtonElement>(".restore-list button")!.click();await Promise.resolve();});
+    await click("Maintain Local Version");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.lifecycle",params:{project:retained,action:"restore",strategy:"maintain",repository:undefined,atlas_slot:19}});
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    expect(host.querySelector(".atlas-project-panel h2")?.textContent).toBe("Retained");
+    expect(invoke.mock.calls.some(([,args])=>args?.method==="gui.execute")).toBe(false);
+  });
+  it("keeps original-project lifecycle work cancellable after its dialog closes",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    const owned={...project,managed:true};
+    const operation={operation_id:"trash-original",kind:"lifecycle",status:"RUNNING",phase:"Stopping owned work",project:owned,run:null};
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.open")return{ok:true,value:owned};
+      if(args?.method==="gui.lifecycle" || args?.method==="gui.operation.get")return{ok:true,value:operation};
+      if(args?.method==="gui.operation.cancel")return{ok:true,value:{...operation,status:"CANCELLED",phase:"Cancelled"}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Open project Project11");await click("Delete Project");await click("Move to Trash");await click("Close dialog");
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    expect(host.querySelector("[aria-label='Project operation']")?.textContent).toContain("Stopping owned work");
+    await click("Cancel operation");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.operation.cancel",params:{operation_id:"trash-original"}});
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.lifecycle",params:{project:owned,action:"trash"}});
+  });
   it("adds a new idea to the original project and refreshes its Idea List",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let saved=false;

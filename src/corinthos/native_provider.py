@@ -117,7 +117,7 @@ class NativeProvider:
         ):
             raise IntegrityError("The request's model does not match its admitted model settings.")
         prompt = (
-            "Execute this Corinthos phase in the supplied worktree. Follow its instructions and preserve the supplied source, context and action-evidence bindings. Return the required structured result; never invent completed checks or tool receipts. For blocked or changes-needed results, use empty arrays for any required tasks/groups fields. Encode optional JSON evidence as a JSON string in findings_json, or null when absent.\n\nRequest:\n"
+            "Execute this Corinthos phase in the supplied worktree. Follow its instructions and preserve the supplied source, context and action-evidence bindings. Do not push branches, create pull requests or merge repositories: Python owns publication and user authorization. Return the required structured result; never invent completed checks or tool receipts. For blocked or changes-needed results, use empty arrays for any required tasks/groups fields. Encode optional JSON evidence as a JSON string in findings_json, or null when absent.\n\nRequest:\n"
             + json.dumps(request, ensure_ascii=True)
         )
         options = (

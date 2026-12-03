@@ -10,6 +10,8 @@ Model Potency: High
 
 For a new manual execution, use `corinthos engine codemaster --root PROJECT --group GROUP_ID --command-json COMMAND_JSON`, repeating `--group` for the selected independent groups. Python owns execution, CI validation, pull-request publication and serial integration. `--local` validates candidates without remote publication. If this skill is already running as a bound integration assessment, consume its supplied request instead of starting another codemaster.
 
+The stored repository mode controls publication. Repo Collaborator stops at one pull request per accepted group. Repo Owner retains an exact tested candidate awaiting explicit user authorization; inspect with `corinthos engine integrations --root PROJECT` and authorize selected IDs only when the user requests it with `corinthos engine authorize-integrations --root PROJECT --candidate CANDIDATE_ID`. No Repo integrates the tested candidate into its owned local Git main without GitHub. All modes retain the paid-provider requirement. Workers must not push, open pull requests or merge independently; Python checks current policy, source and verified GitHub capabilities. A requested mode is not proof of GitHub ownership or permission.
+
 ## Required Actions
 
 1. Run `corinthos engine context --root PROJECT --stage codemaster`, adding `--attempt ATTEMPT_ID` when supplied. Project-scoped operations may also receive `--group GROUP_ID` or `--task TASK_ID`. Replace placeholders with the bound identifiers.

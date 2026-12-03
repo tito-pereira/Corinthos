@@ -9,13 +9,27 @@ function Show-InstallProgress([int] $Percent, [string] $Message) {
     Write-Host ('[{0}] {1}%  {2}' -f $bar, $Percent, $Message)
 }
 
-function Receive-Artifact($Uri, [long] $Bytes, [string] $Destination, [int] $Start, [int] $End) {
+function Receive-Artifact($Uri, [long] $Bytes, [string] $Destination, [int] $Start, [int] $End, [string[]] $RedirectHosts = @()) {
+    if (!('System.Net.Http.HttpClient' -as [type])) { Add-Type -AssemblyName System.Net.Http }
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
     $cancel = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(3))
     try {
-        $response = $client.GetAsync($Uri, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cancel.Token).GetAwaiter().GetResult()
+        $downloadUri = $Uri
+        for ($redirect = 0; ; $redirect++) {
+            $response = $client.GetAsync($downloadUri, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cancel.Token).GetAwaiter().GetResult()
+            if ([int] $response.StatusCode -notin @(301, 302, 303, 307, 308)) { break }
+            try {
+                if ($redirect -ge 3 -or !$response.Headers.Location) { throw 'Artifact redirect limit exceeded or location missing.' }
+                $next = [Uri]::new($downloadUri, $response.Headers.Location)
+                if ($next.Scheme -cne 'https' -or !$next.IsDefaultPort -or $next.UserInfo -or $next.Fragment -or
+                    $next.Host -cnotin $RedirectHosts) {
+                    throw 'Artifact redirect destination is not approved.'
+                }
+                $downloadUri = $next
+            } finally { $response.Dispose() }
+        }
         try {
             if ([int] $response.StatusCode -ne 200) {
                 throw "Download returned HTTP $([int] $response.StatusCode) for $($Uri.AbsolutePath)."
@@ -49,7 +63,7 @@ function Receive-Artifact($Uri, [long] $Bytes, [string] $Destination, [int] $Sta
     }
 }
 
-function Get-PinnedArtifact($Pin, [string] $ExpectedHost, [string] $Cache, [string] $Work, [int] $Start, [int] $End, [long] $MaxBytes = 64MB) {
+function Get-PinnedArtifact($Pin, [string] $ExpectedHost, [string] $Cache, [string] $Work, [int] $Start, [int] $End, [long] $MaxBytes = 64MB, [string[]] $RedirectHosts = @()) {
     $uri = [Uri] $Pin.url
     $extensions = if ($MaxBytes -gt 64MB) { 'zip|whl|tgz|tar\.xz' } else { 'zip|whl' }
     if ($MaxBytes -gt 128MB -or $Pin.filename -cnotmatch "^[a-zA-Z0-9_.-]+\.($extensions)$" -or
@@ -70,7 +84,7 @@ function Get-PinnedArtifact($Pin, [string] $ExpectedHost, [string] $Cache, [stri
         [IO.File]::Copy($cached, $artifact)
     } else {
         Show-InstallProgress $Start "Downloading $($Pin.filename)"
-        Receive-Artifact $uri $Pin.bytes $artifact $Start $End
+        Receive-Artifact $uri $Pin.bytes $artifact $Start $End $RedirectHosts
     }
     Show-InstallProgress $End "Verifying $($Pin.filename)"
     $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -164,7 +178,7 @@ function Add-CorinthosGitHubCLI([string] $Source, [string] $Candidate, $Paths, [
         $pin.url -cne "https://github.com/cli/cli/releases/download/v$($pin.version)/$($pin.filename)") {
         throw 'Invalid pinned GitHub CLI release.'
     }
-    $archivePath = Get-PinnedArtifact $pin 'github.com' $Paths.Cache $Work 72 74
+    $archivePath = Get-PinnedArtifact $pin 'github.com' $Paths.Cache $Work 72 74 -RedirectHosts @('release-assets.githubusercontent.com')
     $destination = Join-Path $Candidate 'toolchains\github'
     Assert-PlainPath $destination
     [void] [IO.Directory]::CreateDirectory((Join-Path $destination 'bin'))

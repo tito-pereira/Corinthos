@@ -1,16 +1,17 @@
 ﻿// SPDX-License-Identifier: MPL-2.0
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { bridge, type BackendSnapshot, type Conversation, type GuiOperation, type ProjectRef, type ProjectSummary, type ProviderSettingsSnapshot, type ModelTier, type RunStatus } from "./bridge";
+import { bridge, type BackendSnapshot, type Conversation, type GuiOperation, type ProjectRef, type ProjectSummary, type ProviderSettingsSnapshot, type ModelTier, type RunStatus, type RepositoryMode } from "./bridge";
 import { ConversationView } from "./ConversationView";
 import { ProductUpdate } from "./ProductUpdate";
 import { Definitions } from "./Definitions";
 import { AtlasCanvas } from "./AtlasCanvas";
+import { DeleteProject, RestoreProject, RepositoryProject, modeLabels } from "./ProjectManagement";
 import { ATLAS_CAPACITY, type AtlasProject } from "./atlasModel";
 import reference from "./assets/atlas/wordmark.png";
 
 const active = (status?: string) => status === "STARTING" || status === "RUNNING";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-type ModalState = null | "slot" | "create" | "import" | "execute" | "update" | "ideas" | "tasks" | "discard";
+type ModalState = null | "slot" | "create" | "import" | "execute" | "update" | "ideas" | "tasks" | "discard" | "delete" | "restore" | "repository";
 type Recent = AtlasProject;
 type RunTarget = { project: ProjectRef; run_id: string };
 type ProjectOperationOrigin = {scope: string; modal: ModalState; generation: number};
@@ -59,6 +60,10 @@ export function App() {
   const [recent, setRecent] = useState<Recent[]>([]);
   const [base, setBase] = useState("");
   const [selectedSlot, setSelectedSlot] = useState<number>();
+  const [trashStatus, setTrashStatus] = useState<{total: number; loading: boolean; error: string}>({total:0,loading:true,error:""});
+  const trashRequest = useRef(0);
+  const [repositoryMode, setRepositoryMode] = useState<RepositoryMode | "">("");
+  const [managementProject, setManagementProject] = useState<ProjectRef | null>(null);
   const [showRecent, setShowRecent] = useState(false);
   const [modal, setModalState] = useState<ModalState>(null);
   const [error, setError] = useState("");
@@ -213,7 +218,8 @@ export function App() {
     modalGeneration.current++;
     setSubmitting(false);
     setEditingIdea(false); setIdeaTitle(""); setIdeaDescription("");
-    if (value !== "slot" && value !== "create" && value !== "import") setSelectedSlot(undefined);
+    if (!["slot","create","import","restore"].includes(value || "")) setSelectedSlot(undefined);
+    if (value === "create" || value === "import") setRepositoryMode("");
     setModalState(value);
   }
   function projectOperationOrigin(): ProjectOperationOrigin {
@@ -224,6 +230,37 @@ export function App() {
   }
   function rememberOperation(value: GuiOperation) {
     setOperations(previous => ({ ...previous, [value.operation_id]: value }));
+  }
+  function rememberManagementOperation(value: GuiOperation) {
+    rememberOperation(value);
+    if (!active(value.status)) void finishManagementOperation(value).catch(failure => setError(errorText(failure)));
+  }
+  async function readTrash() {
+    const request = ++trashRequest.current;
+    setTrashStatus(previous => ({...previous,loading:true,error:""}));
+    try {
+      const value = await bridge.trash();
+      if (!Number.isInteger(value.total) || value.total < 0) throw new Error("Trash status could not be read. Try again.");
+      if (mounted.current && request === trashRequest.current) setTrashStatus({total:value.total,loading:false,error:""});
+    } catch (failure) { if (mounted.current && request === trashRequest.current) setTrashStatus({total:0,loading:false,error:errorText(failure)}); }
+  }
+  async function finishManagementOperation(value: GuiOperation) {
+    if (value.status === "CANCELLED") { setNotice(value.error || "Project operation cancelled; retained data is available for retry."); return; }
+    if (value.status !== "SUCCEEDED") { setError(value.error || "Project operation did not complete; retained data is available for retry."); return; }
+    if (value.result?.action === "inspect") return;
+    setNotice(value.message || value.result?.message || "Project operation completed.");
+    if (value.kind === "lifecycle") {
+      await Promise.all([readRecents(),readTrash()]);
+      const deleted = value.result?.project_id;
+      if (value.result?.action === "trash" && state.current.project?.project_id === deleted) {
+        setImportRecovery(previous => previous?.project.project_id === deleted ? null : previous);
+        await selectProject(null);
+      }
+    }
+  }
+  function openManagement(kind: "delete" | "repository") {
+    if (!project || !hasProjectAccess()) return;
+    setManagementProject(project); setError(""); setModal(kind);
   }
   function mergeConversation(value: Conversation) {
     value = { ...value, messages: value.messages.map(message => {
@@ -374,6 +411,7 @@ export function App() {
         if ((value.kind === "create" || value.kind === "import") && !active(value.status)) {
           await finishProjectOperation(value);
         }
+        if (["lifecycle","repository","integration"].includes(value.kind) && !active(value.status)) await finishManagementOperation(value);
         if (value.kind === "action" && !active(value.status)) {
           if (value.status === "FAILED") setError(value.error || "The original run could not be changed.");
           else if (value.result?.discarded && value.project) {
@@ -462,7 +500,7 @@ export function App() {
   }
   function chooseSlot(slot: number) {
     if (!hasProjectAccess()) return;
-    setSelectedSlot(slot); setError(""); setModal("slot");
+    setSelectedSlot(slot); setError(""); setModal("slot"); void readTrash();
   }
   function goMain() { void selectProject(null).catch(failure => setError(errorText(failure))); }
   async function send(message: string) {
@@ -476,7 +514,7 @@ export function App() {
     if(!hasProjectAccess())return;
     const origin = projectOperationOrigin();
     setSubmitting(true); setError("");
-    try { await trackProjectOperation(await bridge.createProject(name, description, undefined, repository || undefined, selectedSlot), origin); }
+    try { await trackProjectOperation(await bridge.createProject(name, description, undefined, repositoryMode === "no_repo" ? undefined : repository || undefined, selectedSlot, repositoryMode || undefined), origin); }
     catch (failure) { if (ownsProjectOrigin(origin)) setError(errorText(failure)); }
     finally { if (ownsProjectOrigin(origin)) setSubmitting(false); }
   }
@@ -491,7 +529,7 @@ export function App() {
     const origin = projectOperationOrigin();
     setSubmitting(true); setError("");
     try {
-      const value = await bridge.importProject(importPath, importDescription, provider || undefined, selectedSlot);
+      const value = await bridge.importProject(importPath, importDescription, provider || undefined, selectedSlot, repositoryMode || undefined);
       if (value.operation) await trackProjectOperation(value.operation, origin);
       else if (value.project && ownsProjectOrigin(origin)) { setModal(null); await readRecents(); await selectProject(value.project); }
     } catch (failure) { if (ownsProjectOrigin(origin)) setError(errorText(failure)); }
@@ -620,6 +658,7 @@ export function App() {
     const actionPending = Object.values(operations).some(item => item.kind === "action" && item.run?.run_id === target.run_id && active(item.status));
     return <section className="run-card" key={card.operation_id} aria-label={`Run for ${target.project.name}`}><strong>{card.kind === "execute" ? "Task run" : "Conversation run"} · {target.project.name}</strong>
       <p role="status">{run?.integrated ? "Changes applied" : (run?.status || card.status) + " · changes remain isolated"}</p>
+      {engineRun && card.message && <p>{card.message}</p>}
       {card.error && <p role="alert">{card.error}</p>}
       <div className="button-row">{active(run?.status || card.status) ? <button disabled={actionPending} onClick={() => void actOnRun(target, "cancel")}>Cancel run</button> : engineRun ? <p>Task history retained.</p> : <>
         {run?.status === "SUCCEEDED" && !run.integrated && <button disabled={actionPending || !projectAccess} onClick={() => void actOnRun(target, "apply")}>Apply Changes</button>}
@@ -632,7 +671,7 @@ export function App() {
     <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))}/> : <>
       <div className="atlas-scene"><AtlasCanvas projects={recent} selectedProjectId={project?.project_id || null} disabled={!projectAccess} onSelectMain={goMain} onSelectProject={selected => void resume(selected)} onSelectSlot={chooseSlot}/></div>
       <section className="atlas-project-panel" aria-label={project ? "Project navigation" : "Atlas navigation"}>
-        {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={goMain}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count">{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / {ATLAS_CAPACITY} projects</span></p><button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!projectAccess || picking}>Resume Project</button></>}
+        {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={goMain}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button><button className="delete-project-action" disabled={!projectAccess || !project.managed} onClick={() => openManagement("delete")}>Delete Project</button><button disabled={!projectAccess || !project.managed} onClick={() => openManagement("repository")}>Repository</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count">{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / {ATLAS_CAPACITY} projects</span></p><button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!projectAccess || picking}>Resume Project</button></>}
         {recent.some(entry=>entry.atlas_slot===null) && <p className="destination">Existing projects outside the Atlas remain in the project list.<button type="button" onClick={()=>setShowRecent(value=>!value)} disabled={!projectAccess}>Existing projects</button></p>}
         {showRecent && <div className="recents" role="group" aria-label="All projects">{recent.map((entry, index) => <button key={entry.root + index} disabled={!entry.available || !projectAccess} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{!entry.available ? "Unavailable — choose another folder" : entry.import_error || entry.status === "failed" ? "Import incomplete" : entry.atlas_slot===null ? "Outside Atlas capacity" : entry.root}</small></button>)}<button className="choose-other" disabled={!projectAccess || picking} onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
       </section>
@@ -644,6 +683,7 @@ export function App() {
       {importRecovery && <section className="notice" aria-label="Incomplete project import"><strong>Import incomplete · {importRecovery.project.name}</strong><p>{importRecovery.error}</p>{creationId && <p role="status">{operations[creationId]?.phase || "Working"}</p>}<div className="button-row"><button disabled={submitting || Boolean(creationId) || !projectAccess} onClick={() => void recoverImport("retry")}>Retry import</button>{importRecovery.project.status !== "ready" && <button disabled={submitting || Boolean(creationId)} onClick={() => void recoverImport("discard")}>Discard incomplete import</button>}</div></section>}
       {!projectAccess && ready && <section className="notice" role="status">{accessReason}<button onClick={openDefinitions}>Open Settings</button></section>}
       {Object.values(operations).filter(op=>op.kind==="provider" && active(op.status)).map(op=><section className="notice" key={op.operation_id} role="status"><span>{op.phase}</span><button onClick={()=>void cancelProviderOperation(op.operation_id)}>Cancel connection</button></section>)}
+      {Object.values(operations).filter(op=>["lifecycle","repository","integration"].includes(op.kind) && active(op.status)).map(op=><section className="notice" key={op.operation_id} role="status" aria-label="Project operation"><strong>{op.project?.name || "Project operation"}</strong><span>{op.phase}</span>{op.result?.login_url && <a href={op.result.login_url} target="_blank" rel="noreferrer">Complete GitHub sign-in{op.result.user_code ? `: ${op.result.user_code}` : ""}</a>}<button disabled={op.cancel_requested} onClick={()=>void bridge.cancelOperation(op.operation_id).then(rememberManagementOperation).catch(failure=>setError(errorText(failure)))}>{op.cancel_requested ? "Cancellation pending" : "Cancel operation"}</button></section>)}
       {project && !projectAccess && <section className="project-lock"><p>Project access is locked until the provider account is verified.</p></section>}
       </div>
       <div className="atlas-chat-dock">{project && !projectAccess ? actions : <ConversationView compact key={currentConversation || scope.current} title={project ? `"${project.name}" project chat` : "Main Corinthos chat"} messages={conversation?.messages || []} busy={busy || !ready || !conversation || !executionAllowed} error={conversation?.omitted ? "Older messages were omitted from this bounded view." : undefined} onSend={message => void send(message)} onCancel={currentOperation ? () => void bridge.cancelOperation(currentOperation).then(rememberOperation).catch(failure => setError(errorText(failure))) : undefined} toolbar={toolbar} actions={actions}/>}</div>
@@ -651,18 +691,24 @@ export function App() {
     </main>
     {!showDefinitions && <footer className="atlas-footer"><button className="update-button" onClick={() => {setError(""); setModal("update");}}>Update</button><button className="definitions-icon" aria-label="Settings" title="Settings" onClick={openDefinitions} disabled={!ready}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m9 3-.8 2.5-2.6.7-2 2 1.1 2.4-.7 2.7 1.2 2.4 2.6.4 1.6 2.1 2.7-.2 2.2 1.4 2.3-1.3.8-2.5 2.6-.7 1-2.5-1.4-2.2.2-2.7-2.1-1.6-.4-2.6-2.4-1.2-2.7.7L10.9 3Z"/><circle cx="12" cy="11" r="3"/></svg><span className="visually-hidden">Settings</span></button><small>{backend?.desktop.version || "Corinthos"} · {ready ? "Local" : "Connecting"}</small></footer>}
   </div>
-  {modal && <Modal title={modal === "slot" ? "Add a project" : modal === "create" ? "Create Project" : modal === "import" ? "Import Project" : modal === "execute" ? `Execute Task — ${summaryProject}` : modal === "update" ? "Update Corinthos" : modal === "discard" ? "Discard isolated run" : `${modal === "ideas" ? "Idea List" : "Task List"} — ${summaryProject}`} onClose={() => void closeModal()}>
+  {modal && <Modal title={modal === "slot" ? "Add a project" : modal === "create" ? "Create Project" : modal === "import" ? "Import Project" : modal === "execute" ? `Execute Task — ${summaryProject}` : modal === "update" ? "Update Corinthos" : modal === "discard" ? "Discard isolated run" : modal === "restore" ? "Restore Project" : modal === "delete" ? `Delete Project ? ${managementProject?.name || "Project"}` : modal === "repository" ? `Repository ? ${managementProject?.name || "Project"}` : `${modal === "ideas" ? "Idea List" : "Task List"} — ${summaryProject}`} onClose={() => void closeModal()}>
     {error && <p role="alert">{error}</p>}
-    {modal === "slot" && <><p className="slot-introduction">Start something new or bring an existing repository into this space.</p><div className="slot-options"><button type="button" aria-label="Create Project" onClick={()=>setModal("create")} disabled={!projectAccess}>Create Project<span>A new project with its own context</span></button><button type="button" aria-label="Import Project" onClick={()=>void pick("import")} disabled={!projectAccess || picking}>Import Project<span>Connect an existing repository</span></button></div></>}
+    {modal === "slot" && <><p className="slot-introduction">Create, import or restore a project into this space.</p><div className="slot-options"><button type="button" aria-label="Create Project" onClick={()=>setModal("create")} disabled={!projectAccess}>Create Project<span>A new project with its own context</span></button><button type="button" aria-label="Import Project" onClick={()=>void pick("import")} disabled={!projectAccess || picking}>Import Project<span>Connect an existing repository</span></button><button type="button" aria-label="Restore Project" onClick={()=>setModal("restore")} disabled={!projectAccess || trashStatus.loading || Boolean(trashStatus.error) || trashStatus.total===0}>Restore Project<span>Bring a retained project back from Trash</span></button></div>{trashStatus.loading && <p role="status">Checking Corinthos Trash...</p>}{trashStatus.error && <><p role="alert">{trashStatus.error}</p><button type="button" onClick={()=>void readTrash()}>Retry Trash status</button></>}</>}
     {modal === "create" && <form onSubmit={event => {event.preventDefault(); void createProject();}}>
       <label htmlFor="project-name">Project name</label><input id="project-name" value={name} maxLength={80} required disabled={Boolean(creationId)} onChange={event => setName(event.target.value)} />
       <label htmlFor="project-description">Project description</label><textarea id="project-description" value={description} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setDescription(event.target.value)} />
       <p className="destination">Project data: <span>{base}</span></p>
-      <p className="destination">Repository: <span>{repository || "Select now or register one later"}</span></p><button type="button" disabled={picking || Boolean(creationId) || !projectAccess} onClick={() => void selectRepository()}>Select repository</button>
+      <label htmlFor="create-repository-mode">Repository mode</label><select id="create-repository-mode" value={repositoryMode || (repository ? "repo_collaborator" : "no_repo")} disabled={Boolean(creationId)} onChange={event=>setRepositoryMode(event.target.value as RepositoryMode)}>{(Object.keys(modeLabels) as RepositoryMode[]).map(mode=><option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select>
+      {(repositoryMode || (repository ? "repo_collaborator" : "no_repo"))==="no_repo" ? <p>Corinthos keeps the project's real local Git source in Repo Simulation. No GitHub connection is required.</p> : <p>GitHub identity and permissions are verified separately before publishing.</p>}
+      <p className="destination">Repository: <span>{repositoryMode==="no_repo" ? "Managed Repo Simulation" : repository || "Managed Repo Simulation, or select an external repository"}</span></p><button type="button" disabled={picking || Boolean(creationId) || !projectAccess || repositoryMode==="no_repo"} onClick={() => void selectRepository()}>Select repository</button>
       {creationId && <p role="status">{operations[creationId]?.phase || "Preparing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}
-      <div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess} type="submit">Create Project</button></div>
+      <div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess || Boolean(repositoryMode && repositoryMode!=="no_repo" && !repository)} type="submit">Create Project</button></div>
     </form>}
-    {modal === "import" && <form onSubmit={event => {event.preventDefault(); void importProject();}}><p className="destination">Repository: <span>{importPath}</span></p><p>The repository stays in this folder. Corinthos stores project context and workflow history separately.</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} />{creationId && <p role="status">{operations[creationId]?.phase || "Importing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>Import selected project</button></div></form>}
+    {modal === "import" && <form onSubmit={event => {event.preventDefault(); void importProject();}}><p className="destination">Repository: <span>{importPath}</span></p><label htmlFor="import-repository-mode">Repository mode</label><select id="import-repository-mode" value={repositoryMode || "repo_collaborator"} disabled={Boolean(creationId)} onChange={event=>setRepositoryMode(event.target.value as RepositoryMode)}>{(Object.keys(modeLabels) as RepositoryMode[]).map(mode=><option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select><p>{repositoryMode==="no_repo" ? "Corinthos copies ordinary source into its managed Repo Simulation. The original folder is preserved." : "The repository stays in this folder. Corinthos stores project context and workflow history separately."}</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} />{creationId && <p role="status">{operations[creationId]?.phase || "Importing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>Import selected project</button></div></form>}
+    {["delete","restore","repository"].includes(modal) && !projectAccess && <p role="alert">{accessReason}</p>}
+    {modal === "delete" && projectAccess && managementProject && <DeleteProject project={managementProject} operations={operations} onOperation={rememberManagementOperation} onClose={()=>setModal(null)}/>}
+    {modal === "repository" && projectAccess && managementProject && <RepositoryProject project={managementProject} operations={operations} onOperation={rememberManagementOperation}/>}
+    {modal === "restore" && projectAccess && <RestoreProject slot={selectedSlot} operations={operations} onOperation={rememberManagementOperation} onRestored={async restored=>{if(hasProjectAccess())await selectProject(restored);}} onClose={()=>setModal(null)}/>}
     {modal === "update" && <ProductUpdate methods={backend?.connection === "ready" ? backend.handshake.methods : []} />}
     {(modal === "ideas" || modal === "tasks") && <>{editingIdea ? <form aria-label="Add a new idea" onSubmit={event => {event.preventDefault(); void saveIdea();}}><label htmlFor="idea-title">Title</label><input id="idea-title" value={ideaTitle} required maxLength={160} autoFocus disabled={savingIdea} onChange={event => setIdeaTitle(event.target.value)} /><label htmlFor="idea-description">Description</label><textarea id="idea-description" value={ideaDescription} maxLength={16000} disabled={savingIdea} onChange={event => setIdeaDescription(event.target.value)} /><div className="button-row"><button type="button" disabled={savingIdea} onClick={() => {setEditingIdea(false); setError("");}}>Cancel</button><button className="primary" disabled={savingIdea || !ideaTitle.trim() || !projectAccess}>{savingIdea ? "Saving…" : "Save Idea"}</button></div></form> : <>{!summary && !error ? <p role="status">Reading current project content…</p> : summary?.empty ? <p className="empty">Nothing Yet</p> : <ul className="summary-list">{summary?.items.map((item,index) => <li key={index}>{item}</li>)}</ul>}{moreEntries}{modal === "ideas" && <div className="button-row"><button type="button" disabled={!summary || loadingMore || savingIdea || !projectAccess} onClick={() => {setEditingIdea(true); setError("");}}>Add New Idea</button></div>}</>}</>}
     {modal === "execute" && <>{!summary && !error ? <p role="status">Reading implementation groups…</p> : summary && !summary.groups?.length && !moreEntries ? <p className="empty">Nothing Yet</p> : summary?.groups?.length ? <><p>Choose the groups to execute for {executionProject?.name}.</p><ul className="summary-list">{summary.groups.map(group => <li key={group.id}><label style={{display:"flex",alignItems:"center",gap:"0.7rem"}}><input style={{width:"auto"}} type="checkbox" checked={selectedGroups.includes(group.id)} onChange={event => setSelectedGroups(previous => event.target.checked ? [...previous, group.id] : previous.filter(id => id !== group.id))} />{group.title} · {group.status}</label></li>)}</ul>{!executionAllowed && <p>Provider allowance is exhausted or unavailable. Check Settings before executing groups.</p>}<div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || selectedGroups.length === 0 || !provider || !executionAllowed} onClick={() => void executeTasks()}>Execute selected groups</button></div></> : summary && <p>No executable groups on this page.</p>}{moreEntries}</>}

@@ -37,7 +37,9 @@ def test_missing_sql_parser_identifies_language_without_publishing_partial_graph
     monkeypatch.setattr(graph_module, "start_process", forbidden)
     service = GraphService("project", source, tmp_path / "graphs")
     total = 2 if mixed else 1
-    with pytest.raises(ToolingError, match=rf"SQL parser unavailable.*1 SQL file.*{total} code file"):
+    with pytest.raises(
+        ToolingError, match=rf"SQL parser unavailable.*1 SQL file.*{total} code file"
+    ):
         service.ensure()
     assert not service.current_file.exists()
 
@@ -76,9 +78,14 @@ def test_successful_process_with_missing_language_coverage_is_not_success(tmp_pa
 
     def incomplete(arguments, **kwargs):
         return launch(
-            [sys.executable, "-I", "-B", "-c",
-             "import sys; print('warning: 1 .tf file(s) contributed nothing to the graph "
-             "because a dependency is missing: tree_sitter_hcl not installed', file=sys.stderr)"],
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                "import sys; print('warning: 1 .tf file(s) contributed nothing to the graph "
+                "because a dependency is missing: tree_sitter_hcl not installed', file=sys.stderr)",
+            ],
             **kwargs,
         )
 

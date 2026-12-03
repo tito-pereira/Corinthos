@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
-import shutil
 import subprocess
 import sys
 from concurrent.futures import CancelledError
@@ -13,6 +12,7 @@ from corinthos.engine.integration import IntegrationQueue, create_group, run_pip
 from corinthos.engine.store import EngineStore
 from corinthos.engine.workflow import CoreEngine
 from corinthos.projects import ProjectCatalog
+from corinthos.repositories import repository_snapshot
 from corinthos.testing import set_check
 
 
@@ -102,24 +102,47 @@ def test_local_candidate_contains_history_and_preserves_external_checkout(tmp_pa
     assert (source / "user.txt").read_text() == "Uncommitted owner work"
 
 
-def test_groups_integrate_serially_against_the_advanced_remote_base(tmp_path):
+def test_collaborator_groups_publish_separate_tested_prs_without_advancing_main(
+    tmp_path, monkeypatch
+):
     source, remote, store, idea = project(tmp_path)
     original = git(source, "rev-parse", "HEAD")
     groups = [
         ready_group(store, idea, "First", "first.py"),
         ready_group(store, idea, "Second", "second.py"),
     ]
+
+    def verified(root, **_):
+        policy = repository_snapshot(root)
+        policy["github"] = {
+            "connected": True,
+            "account_id": 7,
+            "account_login": "fixture",
+            "repository_id": 11,
+            "full_name": "fixture/repo",
+            "can_push": True,
+            "can_open_pr": True,
+            "can_merge": True,
+        }
+        return policy
+
+    monkeypatch.setattr("corinthos.repositories.verify_github", verified)
     result = IntegrationQueue(
-        store.root, publisher=lambda *_: "https://github.com/example/repo/pull/1"
+        store.root, publisher=lambda *_: "https://github.com/fixture/repo/pull/1"
     ).integrate(
         [g["id"] for g in groups],
         reviewer=lambda evidence: {"status": "success", "report": "Checked"},
     )
-    assert result["status"] == "success"
+    assert result["status"] == "pr_pending", result
     first, second = result["groups"]
-    assert second["base"] == first["candidate"]
-    assert git(remote, "show", "main:first.py") == "VALUE = 2"
-    assert git(remote, "show", "main:second.py") == "VALUE = 2"
+    assert first["base"] == second["base"] == original
+    assert git(remote, "rev-parse", "main") == original
+    for record, filename, absent in (
+        (first, "first.py", "second.py"),
+        (second, "second.py", "first.py"),
+    ):
+        assert git(remote, "show", record["head"] + ":" + filename) == "VALUE = 2"
+        assert absent not in git(remote, "ls-tree", "--name-only", record["head"]).splitlines()
     assert git(source, "rev-parse", "HEAD") == original
 
 
@@ -163,10 +186,9 @@ def test_missing_pr_capability_is_blocked_without_false_remote_success(tmp_path,
     _, remote, store, idea = project(tmp_path)
     original = git(remote, "rev-parse", "main")
     group = ready_group(store, idea, "Change", "feature.py")
-    which = shutil.which
     monkeypatch.setattr(
-        "corinthos.engine.integration.shutil.which",
-        lambda name: None if name == "gh" else which(name),
+        "corinthos.repositories.verify_github",
+        lambda root, **_: repository_snapshot(root),
     )
     result = IntegrationQueue(store.root).integrate(
         [group["id"]], reviewer=lambda evidence: {"status": "success", "report": "Checked"}
