@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 import json
+import shutil
 import subprocess
 import sys
 from concurrent.futures import CancelledError
@@ -174,5 +175,7 @@ def test_login_reports_device_code_and_cancellation_reaps_process(tmp_path, monk
 def test_github_executable_uses_explicit_native_path(tmp_path, monkeypatch):
     from corinthos.repositories import github_command
 
-    monkeypatch.setenv("CORINTHOS_GH", sys.executable)
-    assert github_command("api", "user") == [sys.executable, "api", "user"]
+    executable = tmp_path / "native.exe"
+    shutil.copy2(sys.executable, executable)
+    monkeypatch.setenv("CORINTHOS_GH", str(executable))
+    assert github_command("api", "user") == [str(executable), "api", "user"]

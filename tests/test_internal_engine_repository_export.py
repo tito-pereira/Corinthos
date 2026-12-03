@@ -3,13 +3,25 @@ import os
 import runpy
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_exported_engine_can_configure_repository_without_source_checkout(tmp_path):
-    exported = tmp_path / "manual"
+@pytest.fixture
+def external_export_directory():
+    # CI's pytest base directory is deliberately inside the source checkout.
+    with tempfile.TemporaryDirectory(prefix="corinthos-repository-export-test-") as temporary:
+        yield Path(temporary)
+
+
+def test_exported_engine_can_configure_repository_without_source_checkout(
+    tmp_path, external_export_directory
+):
+    exported = external_export_directory / "manual"
     runpy.run_path(str(ROOT / "tools/export_internal_engine.py"))["export_engine"](ROOT, exported)
     source = tmp_path / "source"
     source.mkdir()
