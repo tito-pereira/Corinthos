@@ -721,9 +721,103 @@ describe("project GUI and Settings",()=>{
     await render();await startProject("Import Project");
     await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
     await click("Retry import");await click("Update");
+    expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.import" && call[1].params.action==="retry")).toBe(true);
+    const refreshes=invoke.mock.calls.filter(call=>call[1]?.method==="gui.atlas").length;
     await act(async()=>{finishRetry({ok:true,value:{project}});await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.textContent).toContain("Project ready.");
+    expect(host.querySelector("[aria-label='Incomplete project import']")).toBeNull();
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.atlas").length).toBeGreaterThan(refreshes);
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
     expect(host.querySelector("[data-page=main]")).not.toBeNull();
+  });
+  it("keeps a newer modal and Main when direct import waits for Atlas refresh",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let finishRefresh:(value:unknown)=>void=()=>undefined;
+    let completing=false;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import"){completing=true;return{ok:true,value:{project}};}
+      if(args?.method==="gui.atlas" && completing){completing=false;return new Promise(resolve=>{finishRefresh=resolve;});}
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.textContent).toContain("Project ready.");
+    expect(host.querySelector("[role=dialog]")).toBeNull();
+    await click("Update");
+    await act(async()=>{finishRefresh(await normalInvoke("workspace_request",{method:"gui.atlas",params:{}}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+    expect(host.querySelector("[data-page=main]")).not.toBeNull();
+    expect(host.textContent).toContain("Main Corinthos chat");
+  });
+  it("retains a hidden rejected start as its original import draft without contaminating Update",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let rejectStart:(error:Error)=>void=()=>undefined;
+    let first=true;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import" && first){first=false;return new Promise((_,reject)=>{rejectStart=reject;});}
+      if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:"draft-retry",kind:"import",status:"RUNNING",phase:"Starting",project:null,run:null}}};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{const text=host.querySelector<HTMLTextAreaElement>("#import-description")!;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,"Original purpose");text.dispatchEvent(new Event("input",{bubbles:true}));const mode=host.querySelector<HTMLSelectElement>("#import-repository-mode")!;mode.value="no_repo";mode.dispatchEvent(new Event("change",{bubbles:true}));});
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+    await click("Continue in background");await click("Update");
+    await act(async()=>{rejectStart(new Error("Start transport unavailable"));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog]")?.textContent).not.toContain("Start transport unavailable");
+    await click("Close dialog");
+    expect(host.querySelector("[aria-label='Failed import start']")?.textContent).toContain("Start transport unavailable");
+    await click("View import");
+    expect(host.querySelector<HTMLTextAreaElement>("#import-description")?.value).toBe("Original purpose");
+    expect(host.querySelector<HTMLSelectElement>("#import-repository-mode")?.value).toBe("no_repo");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("C:/Fixture/repo");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.import")).toHaveLength(2);
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.import",params:{path:"C:/Fixture/repo",description:"Original purpose",provider:"codex",atlas_slot:12,repository_mode:"no_repo"}});
+    expect(host.querySelector("[aria-label='Failed import start']")).toBeNull();
+  });
+  it("retains hidden retry start rejection for its original project",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let rejectRetry:(error:Error)=>void=()=>undefined;
+    let attempts=0;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return args.params.action==="retry" && ++attempts===1 ? new Promise((_,reject)=>{rejectRetry=reject;}) : {ok:true,value:{operation:{operation_id:"failed-retry",kind:"import",status:"FAILED",phase:"Analysis",project,run:null,error:"Analysis unavailable"}}};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Retry import");await click("Update");
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.import"&&call[1].params.action==="retry")).toHaveLength(1);
+    await act(async()=>{rejectRetry(new Error("Retry transport unavailable"));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[role=dialog]")?.textContent).not.toContain("Retry transport unavailable");
+    await click("Close dialog");
+    expect(host.querySelector("[aria-label='Failed import start']")?.textContent).toContain("Retry transport unavailable");
+    await click("View import");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Fixture");
+    await act(async()=>{Array.from(host.querySelectorAll<HTMLButtonElement>("[role=dialog] button")).find(node=>node.textContent==="Retry import")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.import"&&call[1].params.action==="retry")).toHaveLength(2);
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.import",params:{path:project.root,action:"retry",project,provider:"codex"}});
+  });
+  it("keeps a newer create request busy when a hidden import retry finishes",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let rejectRetry:(error:Error)=>void=()=>undefined;
+    let finishCreate:(value:unknown)=>void=()=>undefined;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return args.params.action==="retry" ? new Promise((_,reject)=>{rejectRetry=reject;}) : {ok:true,value:{operation:{operation_id:"busy-retry",kind:"import",status:"FAILED",phase:"Analysis",project,run:null,error:"Analysis unavailable"}}};
+      if(args?.method==="gui.create")return new Promise(resolve=>{finishCreate=resolve;});
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Retry import");
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.import"&&call[1].params.action==="retry")).toHaveLength(1);
+    await startProject("Create Project");
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(button("Create Project").disabled).toBe(true);
+    await act(async()=>{rejectRetry(new Error("Retry request rejected"));await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(host.querySelector("[aria-label='Failed import start']")?.textContent).toContain("Retry request rejected");
+    expect(button("Create Project").disabled).toBe(true);
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.create")).toHaveLength(1);
+    await act(async()=>{finishCreate({ok:true,value:{operation_id:"create-after-retry",kind:"create",status:"CANCELLED",phase:"Cancelled",project:null,run:null}});await new Promise(resolve=>setTimeout(resolve,0));});
   });
   it("retains a delayed execution without closing the replacement dialog",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;

@@ -17,6 +17,7 @@ type ModalState = null | "slot" | "create" | "import" | "execute" | "update" | "
 type Recent = AtlasProject;
 type RunTarget = { project: ProjectRef; run_id: string };
 type ProjectOperationOrigin = {scope: string; modal: ModalState; generation: number; background?: boolean; cancelRequested?: boolean};
+type ImportStartFailure = {error: string} & ({kind: "new"; path: string; description: string; mode: RepositoryMode | ""; slot?: number} | {kind: "retry"; project: ProjectRef});
 
 function ImportProgress({operation, starting = false, cancelling = false}: {operation?: GuiOperation; starting?: boolean; cancelling?: boolean}) {
   const running = starting || active(operation?.status);
@@ -92,6 +93,8 @@ export function App() {
   const [backgroundImports, setBackgroundImports] = useState<string[]>([]);
   const [importStart, setImportStart] = useState<"idle" | "starting" | "cancelling">("idle");
   const pendingImportOrigin = useRef<ProjectOperationOrigin | null>(null);
+  const [failedImportStart, setFailedImportStart] = useState<ImportStartFailure | null>(null);
+  const [viewingFailedStart, setViewingFailedStart] = useState(false);
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
   const [summaryProject, setSummaryProject] = useState("");
   const [summaryOrigin, setSummaryOrigin] = useState<{project: ProjectRef; kind: "ideas" | "tasks"} | null>(null);
@@ -334,10 +337,19 @@ export function App() {
     setBackgroundImports(previous => previous.includes(identity) ? previous : [...previous, identity]);
   }
   function reopenImport(operation?: GuiOperation) {
+    setViewingFailedStart(false);
     setImportViewId(operation?.operation_id || "");
     setError(""); setModal("import");
     const origin = operation ? projectOperationOrigins.current[operation.operation_id] : pendingImportOrigin.current;
     if (origin) { origin.scope = scope.current; origin.modal = "import"; origin.generation = modalGeneration.current; }
+  }
+  function reopenFailedImport() {
+    if (!failedImportStart) return;
+    setImportViewId(""); setError(""); setModal("import"); setViewingFailedStart(true);
+    if (failedImportStart.kind === "new") {
+      setImportPath(failedImportStart.path); setImportDescription(failedImportStart.description);
+      setRepositoryMode(failedImportStart.mode); setSelectedSlot(failedImportStart.slot);
+    }
   }
   async function cancelImport(operation?: GuiOperation) {
     const pending = pendingImportOrigin.current;
@@ -512,7 +524,7 @@ export function App() {
       if (path === null || !hasProjectAccess() || generation !== modalGeneration.current || requestedScope !== scope.current) return;
       if (mode === "open") { const selected = await bridge.openProject(path); await readRecents(); await selectProject(selected); }
       else {
-        setImportViewId(""); setImportPath(path); setImportDescription(""); setModal("import");
+        setViewingFailedStart(false); setImportViewId(""); setImportPath(path); setImportDescription(""); setModal("import");
       }
     } catch (failure) { setError(errorText(failure)); }
     finally { setPicking(false); }
@@ -565,18 +577,29 @@ export function App() {
   async function importProject() {
     if(!hasProjectAccess() || pendingImportOrigin.current || creationId)return;
     const origin = projectOperationOrigin();
+    const draft = {kind:"new" as const,path:importPath,description:importDescription,mode:repositoryMode,slot:selectedSlot};
+    setFailedImportStart(null); setViewingFailedStart(false);
     pendingImportOrigin.current = origin;
     setImportStart("starting"); setSubmitting(true); setError("");
+    let startAccepted = false;
     try {
       const value = await bridge.importProject(importPath, importDescription, provider || undefined, selectedSlot, repositoryMode || undefined);
+      startAccepted = true;
       if (value.operation) await trackProjectOperation(value.operation, origin);
       else if (value.project) {
         const ownsOrigin = ownsProjectOrigin(origin);
         if (ownsOrigin) setModal(null);
+        const generation = modalGeneration.current;
         setNotice("Project ready."); await readRecents();
-        if (ownsOrigin && !origin.background) await selectProject(value.project);
+        if (ownsOrigin && !origin.background && scope.current === origin.scope && generation === modalGeneration.current) await selectProject(value.project);
       }
-    } catch (failure) { setError(errorText(failure)); }
+    } catch (failure) {
+      if (!startAccepted) {
+        setFailedImportStart({...draft,error:errorText(failure)});
+        if (ownsProjectOrigin(origin) && origin.modal === "import") setViewingFailedStart(true);
+      } else if (ownsProjectOrigin(origin)) setError(errorText(failure));
+      else setNotice(errorText(failure));
+    }
     finally { pendingImportOrigin.current = null; setImportStart("idle"); if (ownsProjectOrigin(origin)) setSubmitting(false); }
   }
   async function recoverImport(action: "retry" | "discard", retained = importRecovery?.project) {
@@ -584,14 +607,17 @@ export function App() {
     const origin = retained;
     const operationOrigin = projectOperationOrigin();
     if (action === "retry") {
+      setFailedImportStart(null); setViewingFailedStart(false);
       setImportViewId("");
       operationOrigin.background = operationOrigin.modal !== "import";
       pendingImportOrigin.current = operationOrigin; setImportStart("starting");
     }
     setSubmitting(true); setError("");
+    let startAccepted = false;
     try {
       if (action === "retry") {
         const value = await bridge.retryImport(origin, provider || undefined);
+        startAccepted = true;
         if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
         else if (value.project) {
           setImportRecovery(null); setNotice("Project ready.");
@@ -606,8 +632,14 @@ export function App() {
         if (value.operation) await trackProjectOperation(value.operation, operationOrigin);
         else { setImportRecovery(null); setNotice(value.message || "Incomplete import discarded; repository and authored content preserved."); await readRecents(); }
       }
-    } catch (failure) { setError(errorText(failure)); }
-    finally { if (action === "retry") { pendingImportOrigin.current = null; setImportStart("idle"); } setSubmitting(false); }
+    } catch (failure) {
+      if (action === "retry" && !startAccepted) {
+        setFailedImportStart({kind:"retry",project:origin,error:errorText(failure)});
+        if (ownsProjectOrigin(operationOrigin) && operationOrigin.modal === "import") setViewingFailedStart(true);
+      } else if (ownsProjectOrigin(operationOrigin)) setError(errorText(failure));
+      else setNotice(errorText(failure));
+    }
+    finally { if (action === "retry") { pendingImportOrigin.current = null; setImportStart("idle"); } if (ownsProjectOrigin(operationOrigin)) setSubmitting(false); }
   }
   async function closeModal() {
     if (modal === "import") {
@@ -746,6 +778,7 @@ export function App() {
       {picking && <p className="notice" role="status">Choose a local project folder. Cancel leaves the project unchanged.</p>}
       {notice && <p className="notice" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button></p>}
       {error && ready && <p className="error-banner" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}>×</button></p>}
+      {failedImportStart && <section className="notice" aria-label="Failed import start"><strong>Import request failed</strong><p>{failedImportStart.kind === "new" ? failedImportStart.path : failedImportStart.project.name}</p><p>{failedImportStart.error}</p><div className="button-row"><button onClick={reopenFailedImport}>View import</button><button onClick={()=>{setFailedImportStart(null);setViewingFailedStart(false);}}>Dismiss import status</button></div></section>}
       {importPending && pendingImportOrigin.current?.background && <section className="notice" aria-label="Background import"><strong>Starting project import</strong><ImportProgress starting cancelling={importStart === "cancelling"}/><div className="button-row"><button onClick={()=>reopenImport()}>View import</button><button disabled={importStart === "cancelling"} onClick={()=>void cancelImport()}>Cancel import</button></div></section>}
       {backgroundImports.map(identity => {const op=operations[identity]; return op && <section className="notice" key={identity} aria-label="Background import"><strong>{op.project?.name || "Project import"}</strong><ImportProgress operation={op}/>{op.error && <p>{op.error}</p>}<div className="button-row"><button onClick={()=>reopenImport(op)}>View import</button>{active(op.status) ? <button disabled={op.cancel_requested} onClick={()=>void cancelImport(op)}>Cancel import</button> : <>{op.status === "SUCCEEDED" && op.project && <button disabled={!projectAccess} onClick={()=>void selectProject(op.project)}>Open project</button>}<button onClick={()=>setBackgroundImports(previous=>previous.filter(value=>value!==identity))}>Dismiss import status</button></>}</div></section>;})}
       {importRecovery && <section className="notice" aria-label="Incomplete project import"><strong>Import incomplete · {importRecovery.project.name}</strong><p>{importRecovery.error}</p>{creationId && <p role="status">{operations[creationId]?.phase || "Working"}</p>}<div className="button-row"><button disabled={submitting || Boolean(creationId) || !projectAccess} onClick={() => void recoverImport("retry")}>Retry import</button>{importRecovery.project.status !== "ready" && <button disabled={submitting || Boolean(creationId)} onClick={() => void recoverImport("discard")}>Discard incomplete import</button>}</div></section>}
@@ -772,14 +805,15 @@ export function App() {
       {creationId && <p role="status">{operations[creationId]?.phase || "Preparing"}{operations[creationId]?.cancel_requested ? " · cancellation pending" : ""}</p>}
       <div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess || Boolean(repositoryMode && repositoryMode!=="no_repo" && !repository)} type="submit">Create Project</button></div>
     </form>}
-    {modal === "import" && <form onSubmit={event => {event.preventDefault(); void importProject();}}>
-      {viewedImport || importPending ? <>
+    {modal === "import" && <form onSubmit={event => {event.preventDefault(); if(viewingFailedStart && failedImportStart?.kind === "retry")void recoverImport("retry",failedImportStart.project);else void importProject();}}>
+      {viewingFailedStart && failedImportStart?.kind === "retry" ? <><p className="destination">{failedImportStart.project.name} · <span>{failedImportStart.project.root}</span></p><p role="alert">{failedImportStart.error}</p><div className="button-row"><button type="button" onClick={()=>void closeModal()}>Close</button><button type="submit" disabled={submitting || !projectAccess}>Retry import</button></div></> : viewedImport || importPending ? <>
         <p className="destination">{viewedImport?.project?.name || "Project import"}{viewedImport?.project?.root && <span> · {viewedImport.project.root}</span>}</p>
         {viewedImport?.error && <p role="alert">{viewedImport.error}</p>}
         <ImportProgress operation={viewedImport} starting={importPending && !viewedImport} cancelling={importStart === "cancelling"}/>
         <div className="button-row">{active(viewedImport?.status) || importPending ? <><button type="button" disabled={importStart === "cancelling" || viewedImport?.cancel_requested} onClick={()=>void cancelImport(viewedImport)}>Cancel import</button><button type="button" onClick={()=>void closeModal()}>Continue in background</button></> : <><button type="button" onClick={()=>void closeModal()}>Close</button>{viewedImport?.status === "SUCCEEDED" && viewedImport.project ? <button type="button" disabled={!projectAccess} onClick={()=>{setModal(null);void selectProject(viewedImport.project);}}>Open project</button> : viewedImport?.project && <button type="button" disabled={Boolean(creationId) || !projectAccess} onClick={()=>void recoverImport("retry",viewedImport.project || undefined)}>Retry import</button>}</>}</div>
       </> : <>
-        <p className="destination">Repository: <span>{importPath}</span></p><label htmlFor="import-repository-mode">Repository mode</label><select id="import-repository-mode" value={repositoryMode || "repo_collaborator"} disabled={Boolean(creationId)} onChange={event=>setRepositoryMode(event.target.value as RepositoryMode)}>{(Object.keys(modeLabels) as RepositoryMode[]).map(mode=><option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select><p>{repositoryMode==="no_repo" ? "Corinthos copies ordinary source into its managed Repo Simulation. The original folder is preserved." : "The repository stays in this folder. Corinthos stores project context and workflow history separately."}</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} /><div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>Import selected project</button></div>
+        {viewingFailedStart && failedImportStart && <p role="alert">{failedImportStart.error}</p>}
+        <p className="destination">Repository: <span>{importPath}</span></p><label htmlFor="import-repository-mode">Repository mode</label><select id="import-repository-mode" value={repositoryMode || "repo_collaborator"} disabled={Boolean(creationId)} onChange={event=>setRepositoryMode(event.target.value as RepositoryMode)}>{(Object.keys(modeLabels) as RepositoryMode[]).map(mode=><option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select><p>{repositoryMode==="no_repo" ? "Corinthos copies ordinary source into its managed Repo Simulation. The original folder is preserved." : "The repository stays in this folder. Corinthos stores project context and workflow history separately."}</p><label htmlFor="import-description">Project description</label><textarea id="import-description" value={importDescription} maxLength={4000} disabled={Boolean(creationId)} onChange={event => setImportDescription(event.target.value)} /><div className="button-row"><button type="button" onClick={() => void closeModal()}>Cancel</button><button className="primary" disabled={submitting || Boolean(creationId) || !projectAccess}>{viewingFailedStart && failedImportStart ? "Retry import" : "Import selected project"}</button></div>
       </>}
     </form>}
 

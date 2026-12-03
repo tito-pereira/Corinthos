@@ -271,10 +271,12 @@ def _read_op(identity, *, locked=False):
     return value
 
 
-def _change_op(identity, **changes):
+def _change_op(identity, *, check_cancel=False, **changes):
     path = _op_path(identity)
     with file_lock(path.with_suffix(".lock")):
         value = _read_op(identity, locked=True)
+        if check_cancel and value.get("cancel_requested"):
+            raise Cancelled()
         previous_progress = value.get("progress_percent", 0)
         value.update(changes, updated_at=time.time())
         if not _valid_progress(value):
@@ -504,7 +506,9 @@ def operation_cancel(operation_id):
     with file_lock(path.with_suffix(".lock")):
         value = _read_op(operation_id, locked=True)
         if value["status"] in runtime.ACTIVE:
-            if value.get("phase") == "Publishing":
+            if value.get("phase") == "Publishing" or (
+                value["kind"] == "import" and value.get("progress_percent", 0) >= 90
+            ):
                 raise ConflictError("Publication is committing; wait for its actual result.")
             value.update(
                 cancel_requested=True,
@@ -1031,9 +1035,12 @@ def _creation_work(identity, op):
     else:
 
         def progress(text, percentage):
-            if percentage < 95:
-                _check_cancel(identity)
-            _change_op(identity, phase=text, progress_percent=percentage)
+            _change_op(
+                identity,
+                check_cancel=percentage < 95,
+                phase=text,
+                progress_percent=percentage,
+            )
 
         def analyzer(project):
             _change_op(identity, project=project_ref(project["root"]), phase="Analyzing project")

@@ -6,7 +6,7 @@ import pytest
 
 from corinthos import gui
 from corinthos.analysis import analyze_project
-from corinthos.errors import IntegrityError
+from corinthos.errors import ConflictError, IntegrityError
 from corinthos.filesystem import atomic_json
 from corinthos.projects import ProjectCatalog
 
@@ -139,3 +139,39 @@ def test_cached_analysis_reports_reuse_without_provider_progress(tmp_path, sourc
     )
     assert result["metadata"]["reused"] is True
     assert repeated == [20, 30, 85]
+
+
+@pytest.mark.parametrize("when", ["before-publication", "after-publication"])
+def test_import_cancellation_has_one_publication_boundary(catalog, source, monkeypatch, when):
+    operation = gui.import_selected(str(source), "Owner purpose")["operation"]
+    identity = operation["operation_id"]
+    change = gui._change_op
+    rejected = []
+
+    def observe(operation_id, **changes):
+        if when == "before-publication" and changes.get("progress_percent") == 90:
+            gui.operation_cancel(operation_id)
+        value = change(operation_id, **changes)
+        if when == "after-publication" and changes.get("progress_percent") == 95:
+            try:
+                gui.operation_cancel(operation_id)
+            except ConflictError:
+                rejected.append(True)
+        return value
+
+    monkeypatch.setattr(gui, "_change_op", observe)
+    gui.perform(identity)
+    final = gui.operation_get(identity)
+    project = catalog.get(final["project"]["project_id"])
+    report = (Path(project["root"]) / "context/ANALYSIS.md").read_text()
+    if when == "before-publication":
+        assert final["status"] == "CANCELLED"
+        assert final["progress_percent"] < 90
+        assert project["status"] == "failed"
+        assert "Static technical findings" not in report
+    else:
+        assert rejected == [True]
+        assert final["status"] == "SUCCEEDED"
+        assert final["progress_percent"] == 100
+        assert project["status"] == "ready"
+        assert "Static technical findings" in report
