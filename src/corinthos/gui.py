@@ -247,6 +247,15 @@ def _op_path(identity):
     return _home() / "operations" / (_id(identity) + ".json")
 
 
+def _valid_progress(value):
+    percentage = value.get("progress_percent")
+    return "progress_percent" not in value or (
+        type(percentage) is int
+        and 0 <= percentage <= 100
+        and (percentage < 100 or value.get("status") == "SUCCEEDED")
+    )
+
+
 def _read_op(identity, *, locked=False):
     if not locked:
         with file_lock(_op_path(identity).with_suffix(".lock")):
@@ -256,6 +265,7 @@ def _read_op(identity, *, locked=False):
         not isinstance(value, dict)
         or value.get("operation_id") != identity
         or value.get("status") not in runtime.ACTIVE | _TERMINAL
+        or not _valid_progress(value)
     ):
         raise IntegrityError("GUI operation is missing or invalid.")
     return value
@@ -265,7 +275,12 @@ def _change_op(identity, **changes):
     path = _op_path(identity)
     with file_lock(path.with_suffix(".lock")):
         value = _read_op(identity, locked=True)
+        previous_progress = value.get("progress_percent", 0)
         value.update(changes, updated_at=time.time())
+        if not _valid_progress(value):
+            raise IntegrityError("GUI operation progress is invalid.")
+        if "progress_percent" in changes:
+            value["progress_percent"] = max(previous_progress, value["progress_percent"])
         atomic_json(path, value)
     return value
 
@@ -291,6 +306,8 @@ def _view_op(value):
     result["result"] = {
         key: item for key, item in value.get("result", {}).items() if key not in {"project", "run"}
     }
+    if "progress_percent" in value:
+        result["progress_percent"] = value["progress_percent"]
     if value["kind"] == "integration":
         if result.get("project"):
             project = dict(result["project"])
@@ -396,6 +413,8 @@ def _start(kind, payload, *, project=None):
             "updated_at": now,
             "cancel_requested": False,
         }
+        if kind == "import":
+            value["progress_percent"] = 0
         if kind == "action":
             value["run"] = {
                 "root": project["root"],
@@ -1011,6 +1030,11 @@ def _creation_work(identity, op):
         )
     else:
 
+        def progress(text, percentage):
+            if percentage < 95:
+                _check_cancel(identity)
+            _change_op(identity, phase=text, progress_percent=percentage)
+
         def analyzer(project):
             _change_op(identity, project=project_ref(project["root"]), phase="Analyzing project")
             return analyze_project(
@@ -1019,11 +1043,12 @@ def _creation_work(identity, op):
                 cancelled=lambda: bool(_read_op(identity).get("cancel_requested")),
                 native_context=payload.get("native_context"),
                 provider_binding=payload.get("provider_binding"),
+                progress=progress,
             )
 
-        _change_op(identity, phase="Importing project")
+        progress("Importing project", 5)
         value = (
-            catalog.retry_import(selected["project_id"], analyzer)
+            catalog.retry_import(selected["project_id"], analyzer, progress=progress)
             if action == "retry"
             else catalog.import_project(
                 payload["source"],
@@ -1032,6 +1057,7 @@ def _creation_work(identity, op):
                 analyzer,
                 atlas_slot=payload.get("atlas_slot"),
                 repository_mode=payload.get("repository_mode"),
+                progress=progress,
             )
         )
     project = _remember(project_ref(value["root"]))
@@ -1613,6 +1639,7 @@ def perform(identity):
             project=result.get("project", op.get("project")),
             message=result.get("message", "Operation completed."),
             phase="Complete",
+            **({"progress_percent": 100} if op["kind"] == "import" else {}),
         )
     except Exception as error:
         status = "CANCELLED" if isinstance(error, (Cancelled, CancelledError)) else "FAILED"

@@ -571,6 +571,7 @@ class ProjectCatalog:
         *,
         atlas_slot=None,
         repository_mode=None,
+        progress=None,
     ):
         """Import without source writes; analyzer runs while Python owns run.lock."""
         repository = self._repository(repository)
@@ -599,15 +600,15 @@ class ProjectCatalog:
                 from corinthos.lifecycle import seed_local_source
 
                 seed_local_source(project, Path(repository))
-        return self._import(project, analyzer, newly_created=newly_created)
+        return self._import(project, analyzer, newly_created=newly_created, progress=progress)
 
-    def retry_import(self, project_id, analyzer=None):
+    def retry_import(self, project_id, analyzer=None, *, progress=None):
         project = self.get(project_id)
         if not project["repository"]:
             raise ValueError("Relink the missing repository before retrying import.")
         if project.get("source_kind") != "managed-local":
             self._repository(project["repository"])
-        return self._import(project, analyzer)
+        return self._import(project, analyzer, progress=progress)
 
     def trashed(self):
         return [row for row in self.list(include_trashed=True) if row.get("lifecycle") != "active"]
@@ -653,7 +654,8 @@ class ProjectCatalog:
 
         return purge(self, project_id, exclude_operation=exclude_operation)
 
-    def _import(self, project, analyzer, *, newly_created=False, locked=False):
+    def _import(self, project, analyzer, *, newly_created=False, locked=False, progress=None):
+        progress = progress or (lambda phase, percentage: None)
         store = EngineStore(project["root"])
         with (
             nullcontext() if locked else file_lock(store.base / "project.lock", blocking=False),
@@ -679,6 +681,7 @@ class ProjectCatalog:
                     }.items(),
                 )
             try:
+                progress("Preparing project analysis", 20)
                 if analyzer is None:
                     raise ValueError(
                         "Project analysis is required; retry when an analyzer is available."
@@ -688,6 +691,7 @@ class ProjectCatalog:
                     supplied["_restoring_analysis"] = True
                 result = analyzer(supplied)
                 documents, metadata = self._documents(result)
+                progress("Publishing", 90)
                 _set_metadata(store, import_stage="publication")
                 proposals = self._publish(store, job, documents)
                 with store.connect() as db:
@@ -699,6 +703,7 @@ class ProjectCatalog:
                 _set_metadata(
                     store, status="ready", import_stage="complete", import_error="", import_new="0"
                 )
+                progress("Project ready", 95)
             except Exception as error:
                 message = str(error)[:2048] or type(error).__name__
                 status = "ready" if previous.get("status") == "ready" else "failed"
