@@ -8,11 +8,15 @@ An owner's engineering world, viewed as a quiet architectural model. Domain: pro
 
 Strictly achromatic. Porcelain #fafafa, white #ffffff, pale concrete #e5e5e5, smoke #8a8a8a, graphite #262626 and ink #111111. Error, focus and selected states use weight, labels, outlines and contrast rather than chromatic accents. Supplied raster assets retain original bytes; runtime grayscale and multiply blend into the white field.
 
+Dark Mode reverses only this grayscale palette, mapping white to charcoal #242424 and black to white, with a linear reversal between them. Shared tone variables preserve original light values and alpha. Supplied artwork inverts after its existing source effects and uses screen compositing against the dark field; asset bytes, geometry and interaction stay unchanged. The explicit Settings preference persists locally and defaults to light.
+
 Use the supplied New Logo wordmark image to preserve its exact lettering. No standalone typeface file was supplied; text uses a rounded sans stack with Segoe UI fallback. Base14px, compact labels11px, panel headings18px and dialog headings22px. Weight and tone establish hierarchy.
 
 ## Composition
 
 Atlas occupies the application viewport. The wordmark alone anchors the upper left without competing with the central temple. A floating project action surface follows selection; a fixed lower chat dock anchors the active Main/project scope. Settings is the bottom-left icon, with Update stacked above it and the cluster aligned to the composer. Narrow windows reserve a separate column for these controls. The Settings page centers its heading and omits this footer. Avoid visible grid lines, competing card grids and decorative status colours.
+
+Main's Your Workspace surface contains only its heading and occupied/48 slot numbers; project tiles provide reopening. An existing-project recovery notice appears only for older projects without Atlas placement.
 
 ## Depth and spacing
 

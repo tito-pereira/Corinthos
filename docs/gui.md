@@ -1,8 +1,12 @@
 ﻿# Desktop guide
 
-Corinthos uses Atlas as its desktop identity: a white and grayscale isometric world built from the supplied Central Tile, Project Tile, Open Slot and wordmark artwork. The central temple selects Main, while a project tile selects that project's actions and conversation. The bottom conversation dock has one centered heading, `Main Corinthos chat` or `"X" project chat`, on the provider row, with the transcript toggle at the right. Settings is the bottom-left icon; it contains blank Language, an inert Dark Mode switch and Providers. Update is stacked above Settings, aligned beside the composer. The Settings page has a centered title and omits the Update/Settings/version cluster; Back restores Atlas and its controls.
+Corinthos uses Atlas as its desktop identity: a white and grayscale isometric world built from the supplied Central Tile, Project Tile, Open Slot and wordmark artwork. The central temple selects Main, while a project tile selects that project's actions and conversation. The bottom conversation dock has one centered heading, `Main Corinthos chat` or `"X" project chat`, on the provider row, with the transcript toggle at the right. Settings is the bottom-left icon; it contains blank Language, Dark Mode and Providers. Update is stacked above Settings, aligned beside the composer. The Settings page has a centered title and omits the Update/Settings/version cluster; Back restores Atlas and its controls.
 
 Update, the provider label, chat-scope heading, conversation toggle and grouped navigation guidance use compact surfaces matching Your Workspace. The supplied Settings image replaces the earlier symbol. These surfaces retain the existing control positions, labels and monochrome palette.
+
+Your Workspace shows only its occupied/48 slot count. Open projects from their tiles. When older projects have no Atlas placement, an Existing projects notice retains access to their list and folder picker.
+
+Dark Mode remembers the checkbox choice locally across restarts, defaulting to light. It changes only the grayscale palette: white becomes dark charcoal, black becomes white, and intermediate shades reverse. Gradients, transparency and supplied artwork follow the same direction while sizes, layout and behavior stay the same.
 
 ## Explore Atlas
 

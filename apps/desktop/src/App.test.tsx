@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MPL-2.0
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ let host: HTMLDivElement, root: Root;
 const environment = globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean};
 beforeEach(() => {
   environment.IS_REACT_ACT_ENVIRONMENT=true;
+  localStorage.clear();
   settings=providerSnapshot();
   vi.resetAllMocks();listen.mockResolvedValue(()=>undefined);
   invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
@@ -45,6 +46,47 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   await click(action);
 }
 describe("project GUI and Settings",()=>{
+  it("keeps Your Workspace to its slot numbers and opens projects from tiles",async()=>{
+    await render();
+    const workspace=host.querySelector("[aria-label='Atlas navigation']")!;
+    expect(workspace.textContent).toContain("YOUR WORKSPACE");
+    expect(workspace.querySelector(".atlas-project-count")?.textContent).toBe("12 / 48");
+    expect(workspace.querySelector("button")).toBeNull();
+    await click("Open project Project11");
+    expect(host.querySelector(".atlas-project-panel h2")?.textContent).toBe("Fixture");
+  });
+  it("keeps the explicit dark-mode choice across pages and application remounts",async()=>{
+    await render();await click("Settings");
+    const toggle=()=>host.querySelector<HTMLInputElement>("[role='switch'][aria-label='Dark Mode']")!;
+    expect(toggle().checked).toBe(false);
+    expect(document.documentElement.dataset.corinthosTheme).toBe("light");
+    await act(async()=>toggle().click());
+    expect(document.documentElement.dataset.corinthosTheme).toBe("dark");
+    await click("Back");await click("Open project Project11");await click("Settings");
+    expect(toggle().checked).toBe(true);
+    expect(document.documentElement.dataset.corinthosTheme).toBe("dark");
+    await act(async()=>root.unmount());root=createRoot(host);await render();await click("Settings");
+    expect(toggle().checked).toBe(true);
+    expect(document.documentElement.dataset.corinthosTheme).toBe("dark");
+    await act(async()=>toggle().click());
+    expect(document.documentElement.dataset.corinthosTheme).toBe("light");
+    await act(async()=>root.unmount());root=createRoot(host);await render();await click("Settings");
+    expect(toggle().checked).toBe(false);
+    expect(document.documentElement.dataset.corinthosTheme).toBe("light");
+  });
+  it("still switches theme when local preference storage is unavailable",async()=>{
+    const read=vi.spyOn(Storage.prototype,"getItem").mockImplementation(()=>{throw new Error("Unavailable");});
+    const write=vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw new Error("Unavailable");});
+    try {
+      await render();await click("Settings");
+      const toggle=host.querySelector<HTMLInputElement>("[role='switch'][aria-label='Dark Mode']")!;
+      expect(toggle.checked).toBe(false);
+      await act(async()=>toggle.click());
+      expect(toggle.checked).toBe(true);
+      expect(document.documentElement.dataset.corinthosTheme).toBe("dark");
+      expect(host.querySelector("[role='alert']")).toBeNull();
+    } finally { read.mockRestore();write.mockRestore(); }
+  });
   it("keeps Restore Project visible and disabled when Trash is empty",async()=>{
     await render();await click("Open slot 13");
     expect(button("Restore Project").disabled).toBe(true);
@@ -235,13 +277,17 @@ describe("project GUI and Settings",()=>{
   it("retains unavailable and overflow project entries in the Atlas list",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>args?.method==="gui.atlas"?{ok:true,value:{base:"C:/Projects",capacity:48,projects:[{...project,name:"Unavailable source",available:false,atlas_slot:0},{...project,root:"C:/Overflow",project_id:"overflow",name:"Retained overflow",available:true,atlas_slot:null}]}}:normalInvoke(command,args));
-    await render();await click("Resume Project");
+    await render();await click("Existing projects");
     const entries=host.querySelectorAll<HTMLButtonElement>(".recents button");
     expect(entries).toHaveLength(3);
     expect(entries[0].disabled).toBe(true);
     expect(entries[1].textContent).toContain("Retained overflow");
     expect(entries[1].disabled).toBe(false);
     expect(host.textContent).toContain("Outside Atlas capacity");
+    expect(host.querySelector(".atlas-project-panel .recents")).toBeNull();
+    await click("... Choose Other");
+    expect(invoke).toHaveBeenCalledWith("select_project_directory");
+    expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Fixture/repo"}});
   });
   it("does not replace a later dialog when an import folder selection returns",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -341,13 +387,13 @@ describe("project GUI and Settings",()=>{
     await render();await startProject("Create Project");expect(host.querySelector("[role=dialog]")?.querySelectorAll("input,textarea")).toHaveLength(2);await click("Cancel");
     expect(host.querySelector("[role=dialog]")).toBeNull();expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.create")).toBe(false);
   });
-  it("retains every Atlas project beyond ten and opens the containing project",async()=>{
-    await render();await click("Resume Project");expect(host.querySelectorAll(".recents button")).toHaveLength(13);await click("... Choose Other");
-    expect(invoke).toHaveBeenCalledWith("select_project_directory");expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Fixture/repo"}});
+  it("retains every Atlas project beyond ten and opens the selected project tile",async()=>{
+    await render();expect(host.querySelectorAll("button[aria-label^='Open project ']")).toHaveLength(12);await click("Open project Project11");
+    expect(invoke).not.toHaveBeenCalledWith("select_project_directory");expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Project11"}});
     expect(host.textContent).toContain("\"Fixture\" project chat");
   });
   it("reads summaries without dispatch and uses exact empty/task states",async()=>{
-    await render();await click("Resume Project");await click("... Choose Other");await click("Idea List");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
+    await render();await click("Open project Project11");await click("Idea List");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
     await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());await click("Task List");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
     await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());
     expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.summary")).toHaveLength(2);expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
@@ -358,7 +404,7 @@ describe("project GUI and Settings",()=>{
     settings={...settings,preferred_provider:null,selected_provider:null,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"unknown",reason:"Verify your subscription."}};
     await render();
     expect(host.querySelector<HTMLButtonElement>("[aria-label^=\"Open slot \"]")?.disabled).toBe(true);
-    expect(button("Resume Project").disabled).toBe(true);
+    expect(Array.from(host.querySelectorAll("button")).some(node=>node.textContent?.trim()==="Resume Project")).toBe(false);
     expect(host.querySelector(".slot-options")).toBeNull();
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.atlas")).toBe(false);
     await click("Settings");
@@ -425,13 +471,13 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.run.action")return{ok:true,value:{operation_id:"cancel-op",kind:"action",status:"RUNNING",phase:"Cancelling",project,run:{run_id:"owned-run",project_id:project.project_id,engine:true}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Settings");await click("Disconnect");await click("Back");
+    await render();await click("Open project Project11");await click("Settings");await click("Disconnect");await click("Back");
     expect(host.textContent).toContain("Project access is locked");expect(button("Cancel run").disabled).toBe(false);
     await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.textContent).toContain("Main Corinthos chat");expect(button("Cancel run").disabled).toBe(false);
     await click("Cancel run");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.run.action",params:{project,run_id:"owned-run",action:"cancel",summary:""}});
-    expect(button("Resume Project").disabled).toBe(true);
+    expect(Array.from(host.querySelectorAll("button")).some(node=>node.textContent?.trim()==="Resume Project")).toBe(false);
   });
   it.each([false,true])("keeps queued project conversation cancellation after disconnect (Main: %s)",async(onMain)=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -444,7 +490,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.operation.cancel")return{ok:true,value:{...operation,status:"CANCELLED",phase:"Cancelled"}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Settings");await click("Disconnect");await click("Back");
+    await render();await click("Open project Project11");await click("Settings");await click("Disconnect");await click("Back");
     expect(host.textContent).toContain("Project access is locked");
     if(onMain)await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelectorAll(".run-card")).toHaveLength(1);
@@ -464,7 +510,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.provider.disconnect")return{ok:true,value:{...settings,project_access:false,execution_allowed:false,account:{...settings.account,project_access:false,state:"signed_out",expires_at:null,reason:"Reconnect provider"}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Settings");await click("Disconnect");await click("Back");
+    await render();await click("Open project Project11");await click("Settings");await click("Disconnect");await click("Back");
     await act(async()=>{failed=true;await new Promise(resolve=>setTimeout(resolve,500));});
     expect(host.querySelector(".run-card [role=status]")?.textContent).toContain("FAILED");
     expect(host.querySelector(".run-card [role=alert]")?.textContent).toContain("Verification failed before dispatch");
@@ -481,7 +527,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.conversation.output")return{ok:true,value:{text:"",cursor:0,complete:false}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");
+    await render();await click("Open project Project11");
     expect(host.querySelectorAll(".run-card")).toHaveLength(1);expect(button("Cancel operation").disabled).toBe(false);
     await act(async()=>{assigned=true;await new Promise(resolve=>setTimeout(resolve,500));});
     expect(host.querySelectorAll(".run-card")).toHaveLength(1);expect(button("Cancel run").disabled).toBe(false);
@@ -498,7 +544,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.operation.cancel")return{ok:true,value:{...operation,status:"CANCELLED",phase:"Cancelled"}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await render();await click("Open project Project11");await click("Execute Task");
     await act(async()=>host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!.click());await click("Execute selected groups");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.execute",params:{project,provider:"codex",group_ids:["first"]}});
     await click("Settings");await click("Disconnect");await click("Back");
@@ -513,7 +559,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.execute")return{ok:true,value:{empty:false,operation:{operation_id:"execute-op",kind:"execute",status:"RUNNING",phase:"Executing",project,run:null}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await render();await click("Open project Project11");await click("Execute Task");
     expect(host.querySelectorAll("[role=dialog] input[type=checkbox]")).toHaveLength(2);
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.execute")).toBe(false);
     await act(async()=>host.querySelectorAll<HTMLInputElement>("[role=dialog] input[type=checkbox]")[1].click());
@@ -527,7 +573,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.execute")return{ok:true,value:{empty:false,operation:{operation_id:"execute-op",kind:"execute",status:"RUNNING",phase:"Executing",project,run:null}}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await render();await click("Open project Project11");await click("Execute Task");
     await act(async()=>host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!.click());
     await click("Load more");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.summary",params:{project,kind:"tasks",cursor:100}});
@@ -543,7 +589,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.summary")return{ok:true,value:{kind:"tasks",empty:false,items:["First group"],groups:[{id:"first",title:"First group",status:"pending"}],next_cursor:null}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await render();await click("Open project Project11");await click("Execute Task");
     expect(host.querySelector("[role=dialog] input[type=checkbox]")).not.toBeNull();
     expect(button("Execute selected groups").disabled).toBe(true);
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("allowance");
@@ -556,8 +602,8 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.summary")return{ok:true,value:{kind:"tasks",empty:false,items:["First group"],groups:[{id:"first",title:"First group",status:"pending"}],next_cursor:null}};
       return normalInvoke(command,args);
     });
-    await render();expect(button("Resume Project").disabled).toBe(false);
-    await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await render();expect(button("Open project Project11").disabled).toBe(false);
+    await click("Open project Project11");await click("Execute Task");
     const group=host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!;
     expect(group.disabled).toBe(false);
     await act(async()=>group.click());
@@ -827,7 +873,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.execute")return new Promise(resolve=>{finishStart=resolve;});
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");await click("Execute Task");
+    await render();await click("Open project Project11");await click("Execute Task");
     await act(async()=>host.querySelector<HTMLInputElement>("[role=dialog] input[type=checkbox]")!.click());await click("Execute selected groups");
     await act(async()=>host.querySelector<HTMLButtonElement>("[aria-label='Close dialog']")!.click());await click("Update");
     await act(async()=>{finishStart({ok:true,value:{empty:false,operation:{operation_id:"execute-op",kind:"execute",status:"RUNNING",phase:"Executing",project,run:null}}});await new Promise(resolve=>setTimeout(resolve,0));});
@@ -868,7 +914,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.runs")return{ok:true,value:{runs:[{run_id:"engine-run",skill:"codemaster",status:"FAILED",integrated:false,error:null,engine:true}]}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");
+    await render();await click("Open project Project11");
     expect(host.querySelector(".run-card")?.textContent).toContain("Task history retained");
     expect(Array.from(host.querySelectorAll(".run-card button")).map(button=>button.textContent)).not.toContain("Apply Changes");
     expect(Array.from(host.querySelectorAll(".run-card button")).map(button=>button.textContent)).not.toContain("Discard");
@@ -879,7 +925,7 @@ describe("project GUI and Settings",()=>{
       if(args?.method==="gui.runs")return{ok:true,value:{runs:[{run_id:"archived-run",skill:"conversation",status:"SUCCEEDED",integrated:false,error:null,archived:true}]}};
       return normalInvoke(command,args);
     });
-    await render();await click("Resume Project");await click("... Choose Other");
+    await render();await click("Open project Project11");
     const card=host.querySelector(".run-card");
     expect(card?.textContent).toContain("Archived");
     expect(card?.textContent).toContain("SUCCEEDED");
@@ -908,7 +954,7 @@ describe("project GUI and Settings",()=>{
       }else return normalInvoke(command,args);
       return{ok:true,value};
     });
-    await render();await click("Resume Project");await click("... Choose Other");
+    await render();await click("Open project Project11");
     await click("Discard");
     await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));});
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,500));});
@@ -936,7 +982,7 @@ describe("project GUI and Settings",()=>{
       else return normalInvoke(command,args);
       return{ok:true,value};
     });
-    await render();await click("Resume Project");await click("... Choose Other");
+    await render();await click("Open project Project11");
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(true);
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,500));});
     expect(outputRequested).toBe(true);
@@ -944,7 +990,7 @@ describe("project GUI and Settings",()=>{
     await act(async()=>{finishOutput({text:"finished reply",cursor:14,complete:true});await new Promise(resolve=>setTimeout(resolve,0));});
     if(switchPage){
       expect(host.textContent).toContain("Main Corinthos chat");expect(host.textContent).not.toContain("finished reply");
-      await click("Resume Project");await click("... Choose Other");
+      await click("Open project Project11");
     }
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
     expect(host.querySelector("[role=log]")?.textContent).toContain("SUCCEEDED");

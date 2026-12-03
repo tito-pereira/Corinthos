@@ -10,21 +10,23 @@ const environment=globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:bo
 function snapshot():ProviderSettingsSnapshot {
   return {preferred_provider:"codex",selected_provider:"codex",generation:"generation",providers:[{provider:"codex",installed:true,entrypoint:"C:/Tools/codex.exe",error:null}],account:{project_access:true,state:"paid",reason:"Paid account verified",provider:"codex",generation:"generation",checked_at:100,expires_at:400,plan:"pro"},project_access:true,execution_allowed:true,models:[{id:"canonical-model",label:"Model label",reasoning_efforts:[],default_effort:null,is_default:true}],tiers:{High:{model:"canonical-model",reasoning_effort:null,recommended_model:"canonical-model"},Medium:{model:"canonical-model",reasoning_effort:null,recommended_model:"canonical-model"},Low:{model:"canonical-model",reasoning_effort:null,recommended_model:"canonical-model"}},usage:[]};
 }
-function props() {return {settings:null as ProviderSettingsSnapshot|null,provider:"",ready:true,saving:false,onSelect:vi.fn(),onConnect:vi.fn(),onRefresh:vi.fn(),onDisconnect:vi.fn(),onSelectPath:vi.fn(),onCancel:vi.fn(),onModel:vi.fn(),onBack:vi.fn()};}
+function props() {return {settings:null as ProviderSettingsSnapshot|null,provider:"",ready:true,saving:false,darkMode:false,onDarkMode:vi.fn(),onSelect:vi.fn(),onConnect:vi.fn(),onRefresh:vi.fn(),onDisconnect:vi.fn(),onSelectPath:vi.fn(),onCancel:vi.fn(),onModel:vi.fn(),onBack:vi.fn()};}
 beforeEach(()=>{environment.IS_REACT_ACT_ENVIRONMENT=true;host=document.createElement("div");document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();environment.IS_REACT_ACT_ENVIRONMENT=false;});
 async function render(value:ReturnType<typeof props>){await act(async()=>root.render(<Definitions {...value}/>));}
 
 describe("Definitions controls",()=>{
-  it("starts neutral, lists four providers and leaves Language and theme behavior blank",async()=>{
+  it("starts neutral, lists four providers, leaves Language blank and emits the dark-mode choice",async()=>{
     const value=props();await render(value);
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("");
     expect(Array.from(host.querySelectorAll("#definition-provider option")).map(option=>option.textContent)).toEqual(["Select provider","Claude","Codex","Gemini","Grok"]);
     expect(host.querySelector("[aria-labelledby=language-title]")?.querySelector("input,select")).toBeNull();
-    const before=document.documentElement.className;
     const toggle=host.querySelector<HTMLInputElement>("[role=switch]")!;
+    expect(toggle.checked).toBe(false);
     await act(async()=>toggle.click());
-    expect(toggle.checked).toBe(true);expect(document.documentElement.className).toBe(before);
+    expect(value.onDarkMode).toHaveBeenCalledWith(true);
+    await render({...value,darkMode:true});
+    expect(toggle.checked).toBe(true);
     expect(value.onConnect).not.toHaveBeenCalled();
   });
   it("uses canonical model values while marking account-supported recommendations",async()=>{

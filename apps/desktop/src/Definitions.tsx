@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MPL-2.0
-import { useState } from "react";
 import type { GuiOperation, ModelTier, ProviderSettingsSnapshot } from "./bridge";
 
 const names: Record<string,string> = {claude:"Claude",codex:"Codex",gemini:"Gemini",grok:"Grok"};
@@ -7,14 +6,14 @@ const tiers: ModelTier[] = ["High","Medium","Low"];
 
 interface DefinitionsProps {
   settings: ProviderSettingsSnapshot | null; provider: string; ready: boolean;
+  darkMode: boolean; onDarkMode: (enabled: boolean) => void;
   operation?: GuiOperation; saving: boolean; error?: string;
   onSelect: (provider: string) => void; onConnect: () => void; onRefresh: () => void;
   onDisconnect: () => void; onSelectPath: () => void; onCancel: () => void;
   onModel: (tier: ModelTier, model: string) => void; onBack: () => void;
 }
 
-export function Definitions({settings,provider,ready,operation,saving,error,onSelect,onConnect,onRefresh,onDisconnect,onSelectPath,onCancel,onModel,onBack}: DefinitionsProps) {
-  const [darkMode,setDarkMode] = useState(false);
+export function Definitions({settings,provider,ready,darkMode,onDarkMode,operation,saving,error,onSelect,onConnect,onRefresh,onDisconnect,onSelectPath,onCancel,onModel,onBack}: DefinitionsProps) {
   const current = settings?.selected_provider === provider ? settings : null;
   const pending = operation?.status === "STARTING" || operation?.status === "RUNNING";
   const modelSettings = current && (current.account.state === "paid" || current.account.state === "ineligible") ? current : null;
@@ -23,7 +22,7 @@ export function Definitions({settings,provider,ready,operation,saving,error,onSe
     <header className="definitions-header"><button onClick={onBack}>Back</button><h1 id="definitions-title">Settings</h1></header>
     {error && <p role="alert">{error}</p>}
     <section className="definition-section" aria-labelledby="language-title"><h2 id="language-title">Language</h2></section>
-    <section className="definition-section dark-mode-option" aria-labelledby="dark-mode-title"><h2 id="dark-mode-title">Dark Mode</h2><label><input role="switch" type="checkbox" aria-label="Dark Mode" checked={darkMode} onChange={event=>setDarkMode(event.target.checked)}/><span>{darkMode?"On":"Off"}</span></label></section>
+    <section className="definition-section dark-mode-option" aria-labelledby="dark-mode-title"><h2 id="dark-mode-title">Dark Mode</h2><label><input role="switch" type="checkbox" aria-label="Dark Mode" checked={darkMode} onChange={event=>onDarkMode(event.target.checked)}/><span>{darkMode?"On":"Off"}</span></label></section>
     <section className="definition-section provider-definition" aria-labelledby="providers-title">
       <h2 id="providers-title">Providers</h2>
       <div className="provider-heading"><label htmlFor="definition-provider">Provider</label><select id="definition-provider" value={provider} disabled={!ready} onChange={event=>onSelect(event.target.value)}><option value="">Select provider</option>{Object.entries(names).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>

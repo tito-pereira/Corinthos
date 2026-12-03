@@ -1,5 +1,5 @@
-﻿// SPDX-License-Identifier: MPL-2.0
-import { useEffect, useRef, useState, type ReactNode } from "react";
+// SPDX-License-Identifier: MPL-2.0
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { bridge, type BackendSnapshot, type Conversation, type GuiOperation, type ProjectRef, type ProjectSummary, type ProviderSettingsSnapshot, type ModelTier, type RunStatus, type RepositoryMode } from "./bridge";
 import { ConversationView } from "./ConversationView";
 import { ProductUpdate } from "./ProductUpdate";
@@ -13,6 +13,11 @@ import settingsIcon from "./assets/atlas/settings-icon.png";
 
 const active = (status?: string) => status === "STARTING" || status === "RUNNING";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+const darkModeKey = "corinthos-dark-mode";
+function savedDarkMode() {
+  try { return localStorage.getItem(darkModeKey) === "true"; }
+  catch { return false; }
+}
 type ModalState = null | "slot" | "create" | "import" | "execute" | "update" | "ideas" | "tasks" | "discard" | "delete" | "restore" | "repository";
 type Recent = AtlasProject;
 type RunTarget = { project: ProjectRef; run_id: string };
@@ -53,6 +58,12 @@ function Modal({ title, children, onClose }: { title: string; children: ReactNod
 
 export function App() {
   const atlasShell = useRef<HTMLDivElement>(null);
+  const [darkMode, setDarkMode] = useState(savedDarkMode);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.corinthosTheme = darkMode ? "dark" : "light";
+    try { localStorage.setItem(darkModeKey, String(darkMode)); } catch { /* Storage can be unavailable; the current window still changes theme. */ }
+    return () => { delete document.documentElement.dataset.corinthosTheme; };
+  }, [darkMode]);
   const [backend, setBackend] = useState<BackendSnapshot | null>(null);
   const [project, setProject] = useState<ProjectRef | null>(null);
   const [providerSettings, setProviderSettings] = useState<ProviderSettingsSnapshot | null>(null);
@@ -766,14 +777,15 @@ export function App() {
 
   return <><div ref={atlasShell} className="app-shell" inert={modal !== null} data-gui-ready={ready ? "true" : "false"} data-page={showDefinitions ? "definitions" : project ? "project" : "main"}>
     <header className="atlas-header"><button className="brand" aria-label="Main page" onClick={goMain}><img src={reference} alt="Corinthos" /></button></header>
-    <main>{showDefinitions ? <Definitions settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))}/> : <>
+    <main>{showDefinitions ? <Definitions darkMode={darkMode} onDarkMode={setDarkMode} settings={providerSettings} provider={provider} ready={ready} operation={providerOperation} saving={modelSaving || providerRequesting} error={error} onSelect={chooseProvider} onConnect={()=>void startProvider(true)} onRefresh={()=>void startProvider(false)} onDisconnect={()=>void disconnectProvider()} onSelectPath={()=>void pickProvider()} onCancel={()=>{if(providerOperation)void cancelProviderOperation(providerOperation.operation_id);}} onModel={(tier,model)=>void setModel(tier,model)} onBack={()=>void backFromDefinitions().catch(failure=>setError(errorText(failure)))}/> : <>
       <div className="atlas-scene"><AtlasCanvas projects={recent} selectedProjectId={project?.project_id || null} disabled={!projectAccess} onSelectMain={goMain} onSelectProject={selected => void resume(selected)} onSelectSlot={chooseSlot}/></div>
       <section className="atlas-project-panel atlas-surface" aria-label={project ? "Project navigation" : "Atlas navigation"}>
-        {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={goMain}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button><button className="delete-project-action" disabled={!projectAccess || !project.managed} onClick={() => openManagement("delete")}>Delete Project</button><button disabled={!projectAccess || !project.managed} onClick={() => openManagement("repository")}>Repository</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count">{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / {ATLAS_CAPACITY} projects</span></p><button aria-expanded={showRecent} onClick={() => {setShowRecent(!showRecent); if (!showRecent) void readRecents().catch(failure => setError(errorText(failure)));}} disabled={!projectAccess || picking}>Resume Project</button></>}
-        {recent.some(entry=>entry.atlas_slot===null) && <p className="destination">Existing projects outside the Atlas remain in the project list.<button type="button" onClick={()=>setShowRecent(value=>!value)} disabled={!projectAccess}>Existing projects</button></p>}
-        {showRecent && <div className="recents" role="group" aria-label="All projects">{recent.map((entry, index) => <button key={entry.root + index} disabled={!entry.available || !projectAccess} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{!entry.available ? "Unavailable — choose another folder" : entry.import_error || entry.status === "failed" ? "Import incomplete" : entry.atlas_slot===null ? "Outside Atlas capacity" : entry.root}</small></button>)}<button className="choose-other" disabled={!projectAccess || picking} onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
+        {project ? <><div className="project-panel-heading"><span className="eyebrow">SELECTED PROJECT</span><button type="button" aria-label="Deselect project" onClick={goMain}>×</button></div><h2 title={project.root}>{project.name}</h2><div className="project-actions"><button disabled={!projectAccess} onClick={() => void openSummary("ideas")}>Idea List</button><button disabled={!projectAccess} onClick={() => void openSummary("tasks")}>Task List</button><button className="primary" onClick={() => void openExecution()} disabled={!projectAccess}>Execute Task</button><button className="delete-project-action" disabled={!projectAccess || !project.managed} onClick={() => openManagement("delete")}>Delete Project</button><button disabled={!projectAccess || !project.managed} onClick={() => openManagement("repository")}>Repository</button></div></> : <><span className="eyebrow">YOUR WORKSPACE</span><p className="atlas-project-count" aria-label={`${recent.filter(entry=>entry.atlas_slot!==null).length} of ${ATLAS_CAPACITY} project slots occupied`}>{recent.filter(entry=>entry.atlas_slot!==null).length}<span> / {ATLAS_CAPACITY}</span></p></>}
       </section>
       <div className="atlas-status">
+        {recent.some(entry=>entry.atlas_slot===null) && <p className="notice">Existing projects outside the Atlas remain in the project list.<button type="button" onClick={()=>setShowRecent(value=>!value)} disabled={!projectAccess}>Existing projects</button></p>}
+        {showRecent && <div className="recents" role="group" aria-label="All projects">{recent.map((entry, index) => <button key={entry.root + index} disabled={!entry.available || !projectAccess} onClick={() => void resume(entry)} title={entry.root}><strong>{entry.name}</strong><small>{!entry.available ? "Unavailable — choose another folder" : entry.import_error || entry.status === "failed" ? "Import incomplete" : entry.atlas_slot===null ? "Outside Atlas capacity" : entry.root}</small></button>)}<button className="choose-other" disabled={!projectAccess || picking} onClick={() => void pick("open")}>... <span>Choose Other</span></button></div>}
+
 {!ready && <div className="connection-state" role="status">{error || "Connecting to the local backend…"}<button onClick={() => void connect(true)}>Reconnect</button></div>}
       {picking && <p className="notice" role="status">Choose a local project folder. Cancel leaves the project unchanged.</p>}
       {notice && <p className="notice" role="status">{notice}<button aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button></p>}
