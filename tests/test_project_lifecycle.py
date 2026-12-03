@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -29,7 +30,7 @@ def source(tmp_path):
     return path
 
 
-def remote_source(tmp_path):
+def remote_source(tmp_path, monkeypatch=None):
     upstream = source(tmp_path)
     remote = tmp_path / "origin.git"
     git(tmp_path, "clone", "--bare", "--no-hardlinks", str(upstream), str(remote))
@@ -38,6 +39,21 @@ def remote_source(tmp_path):
     (upstream / "code.py").write_text("value = 3\n")
     git(upstream, "commit", "-am", "Advance main")
     git(upstream, "push", str(remote), "main")
+    if monkeypatch is not None:
+        from corinthos import lifecycle
+
+        github = "https://github.com/corinthos-fixtures/source.git"
+        git(checkout, "remote", "set-url", "origin", github)
+        actual_git = lifecycle._git
+
+        def network_fixture(root, *args, **kwargs):
+            if "--get-url" not in args and any(
+                name in args for name in ("ls-remote", "clone", "fetch")
+            ):
+                args = ("-c", f"url.{remote.as_posix()}.insteadOf={github}", *args)
+            return actual_git(root, *args, **kwargs)
+
+        monkeypatch.setattr(lifecycle, "_git", network_fixture)
     return checkout, remote, git(upstream, "rev-parse", "HEAD")
 
 
@@ -122,8 +138,8 @@ def test_purge_only_removes_trashed_managed_data_and_preserves_external_repo(tmp
     assert catalog.trashed() == []
 
 
-def test_update_replaces_dirty_source_with_pinned_main_and_archives_tasks(tmp_path):
-    repo, remote, revision = remote_source(tmp_path)
+def test_update_replaces_dirty_source_with_pinned_main_and_archives_tasks(tmp_path, monkeypatch):
+    repo, remote, revision = remote_source(tmp_path, monkeypatch)
     catalog = ProjectCatalog(tmp_path / "home")
     project = catalog.create("External", "Authored business purpose", repo)
     store = EngineStore(project["root"])
@@ -146,8 +162,8 @@ def test_update_replaces_dirty_source_with_pinned_main_and_archives_tasks(tmp_pa
     assert remote.is_dir()
 
 
-def test_update_analysis_failure_retains_new_source_in_recoverable_trash(tmp_path):
-    repo, _, revision = remote_source(tmp_path)
+def test_update_analysis_failure_retains_new_source_in_recoverable_trash(tmp_path, monkeypatch):
+    repo, _, revision = remote_source(tmp_path, monkeypatch)
     catalog = ProjectCatalog(tmp_path / "home")
     project = catalog.create("External", repository=repo)
     catalog.trash(project["project_id"])
@@ -173,8 +189,8 @@ def test_update_analysis_failure_retains_new_source_in_recoverable_trash(tmp_pat
     assert catalog.get(project["project_id"])["lifecycle"] == "active"
 
 
-def test_failed_download_preserves_source_and_retained_project(tmp_path):
-    repo, remote, _ = remote_source(tmp_path)
+def test_failed_download_preserves_source_and_retained_project(tmp_path, monkeypatch):
+    repo, remote, _ = remote_source(tmp_path, monkeypatch)
     catalog = ProjectCatalog(tmp_path / "home")
     project = catalog.create("External", repository=repo)
     catalog.trash(project["project_id"])
@@ -265,9 +281,24 @@ def test_interrupted_source_swap_recovers_previous_checkout_before_restore(tmp_p
             "revision": "0" * 40,
         },
     )
+    operation_id = uuid4().hex
+    operation_path = state_root() / "gui/operations" / (operation_id + ".json")
+    atomic_json(
+        operation_path,
+        {
+            "operation_id": operation_id,
+            "run_id": operation_id,
+            "status": "RUNNING",
+            "created_at": 0,
+            "project": project,
+        },
+    )
     catalog.restore(project["project_id"], strategy="maintain")
     assert git(repo, "rev-parse", "HEAD") == original
     assert not previous.exists() and not stage.exists()
+    from corinthos.filesystem import read_json
+
+    assert read_json(operation_path)["status"] == "INTERRUPTED"
 
 
 def test_interrupted_fast_forward_cannot_restore_stale_analysis_as_current(tmp_path):

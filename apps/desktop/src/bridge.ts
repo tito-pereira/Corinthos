@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { AtlasSnapshot } from "./atlasModel";
 
 export type RepositoryMode = "repo_owner" | "repo_collaborator" | "no_repo";
-export interface ProjectRef { root: string; project_id: string; workspace_format: number; name: string; description: string; import_source?: string | null; repository?: string | null; status?: string; import_error?: string; managed?: boolean; lifecycle?: string; repository_mode?: RepositoryMode }
+export interface ProjectRef { root: string; project_id: string; workspace_format: number; name: string; description: string; description_truncated?: boolean; import_source?: string | null; repository?: string | null; status?: string; import_error?: string; managed?: boolean; lifecycle?: string; repository_mode?: RepositoryMode }
 export interface RepositorySnapshot {
   project_id: string; mode: RepositoryMode; source_kind: "external" | "managed-local";
   repository: string | null; base_branch: string; generation: string;
@@ -16,7 +16,7 @@ export interface RestoreInspection {
   remote_head: string | null; update_available: boolean; error: string | null; remote_error?: string;
   analysis_incomplete?: boolean;
 }
-export interface IntegrationCandidate {id: string; title: string; status: string; group_id?: string; base?: string; head?: string; candidate?: string; pr_url?: string | null; error?: string; checks?: Record<string, string | null>}
+export interface IntegrationCandidate {archived?: boolean; id: string; title: string; status: string; group_id?: string; base?: string; head?: string; candidate?: string; pr_url?: string | null; error?: string; checks?: Record<string, string | null>}
 export interface IntegrationSnapshot {project_id: string; mode: RepositoryMode; generation: string; candidates: IntegrationCandidate[]; next_cursor?: number | null; total?: number}
 export interface ProjectSummary { kind: string; empty: boolean; items: string[]; groups?: {id: string; title: string; status: string}[]; next_cursor?: number | null; truncated?: boolean }
 export interface ProviderStatus { provider: string; available: boolean; command: string[] }
@@ -42,7 +42,7 @@ export interface GuiOperation {
 }
 export interface ChatMessage { role: "user" | "assistant"; text: string; status?: string; error?: string; operation_id?: string; run_id?: string; truncated?: boolean }
 export interface Conversation { conversation_id: string; kind: "main" | "project"; project: ProjectRef | null; messages: ChatMessage[]; omitted: number }
-export interface RunStatus { run_id: string; status: GuiOperation["status"]; integrated: boolean; error: string | null; output_tail?: string; engine?: boolean }
+export interface RunStatus { archived?: boolean; archive_reason?: string | null; run_id: string; status: GuiOperation["status"]; integrated: boolean; error: string | null; output_tail?: string; engine?: boolean }
 export interface EngineIdea { id: string; title: string; description: string }
 export interface EngineGroup { id: string; idea_id: string; title: string; worktree: string; status: string }
 export interface EngineTask { id: string; group_id: string; title: string; description: string; acceptance: string; position: number; status: string }
@@ -149,6 +149,7 @@ export const bridge = {
   repository: (project: ProjectRef) => gui<RepositorySnapshot>("gui.repository.get", {project}),
   repositoryAction: (project: ProjectRef, action: "configure" | "verify" | "connect", mode?: RepositoryMode) => gui<GuiOperation>("gui.repository.action", {project, action, ...(mode ? {mode} : {})}),
   integrations: (project: ProjectRef, cursor?: number) => gui<IntegrationSnapshot>("gui.integrations.get", {project,...(cursor === undefined ? {} : {cursor})}),
+  reconcileIntegrations: (project: ProjectRef, candidate_ids?: string[]) => gui<GuiOperation>("gui.integrations.reconcile", {project,...(candidate_ids ? {candidate_ids} : {})}),
   authorizeIntegrations: (project: ProjectRef, candidate_ids: string[]) => gui<GuiOperation>("gui.integrations.authorize", {project, candidate_ids}),
   retryImport: (project: ProjectRef, provider?: string) => gui<{project?: ProjectRef; operation?: GuiOperation}>("gui.import", {path: project.root, action: "retry", project, ...(provider ? {provider} : {})}),
   discardImport: (project: ProjectRef) => gui<{project?: ProjectRef; operation?: GuiOperation; discarded?: string; message?: string}>("gui.import", {path: project.root, action: "discard", project}),

@@ -336,7 +336,13 @@ class IntegrationQueue:
     def _persist(self, record):
         with self.store.connect() as db:
             db.execute(
-                "INSERT OR REPLACE INTO engine_integrations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO engine_integrations "
+                "(id,run_id,group_id,worktree,head,base,candidate,status,pr_url,evidence,error,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "run_id=excluded.run_id,group_id=excluded.group_id,worktree=excluded.worktree,"
+                "head=excluded.head,base=excluded.base,candidate=excluded.candidate,"
+                "status=excluded.status,pr_url=excluded.pr_url,evidence=excluded.evidence,"
+                "error=excluded.error,created_at=excluded.created_at",
                 (
                     record["id"],
                     record.get("run_id") or self.run_id,
@@ -380,7 +386,7 @@ class IntegrationQueue:
             for key in ("account_id", "account_login", "repository_id", "full_name")
         }
 
-    def _verified_policy(self, *, merge=False):
+    def _verified_policy(self, *, merge=False, read_only=False):
         from corinthos.repositories import verify_github
 
         self._validate_repository()
@@ -390,7 +396,7 @@ class IntegrationQueue:
             policy["mode"] != self.policy["mode"]
             or policy["generation"] != self.policy["generation"]
             or not github.get("connected")
-            or not github.get("can_merge" if merge else "can_open_pr")
+            or (not read_only and not github.get("can_merge" if merge else "can_open_pr"))
         ):
             raise ValueError(
                 "GitHub CLI connection and current repository permissions could not be verified."
@@ -680,6 +686,7 @@ class IntegrationQueue:
     def summary(record):
         value = {key: item for key, item in record.items() if key not in {"evidence", "worktree"}}
         evidence = record.get("evidence", {})
+        value["archived"] = bool(evidence.get("archived"))
         title = evidence.get("title", "")
         value["title"] = title[:512]
         value["title_truncated"] = len(title) > 512
@@ -735,24 +742,56 @@ class IntegrationQueue:
             "--match-head-commit",
             record["head"],
         )
+        merged = self._read_merge_revision(record, policy)
+        if merged is None:
+            record["status"] = "awaiting_github_merge"
+        return merged
+
+    def _read_merge_revision(self, record, policy):
+        parsed = urlparse(record["pr_url"])
+        if (
+            parsed.scheme != "https"
+            or parsed.netloc != "github.com"
+            or parsed.query
+            or parsed.fragment
+            or not re.fullmatch(
+                "/" + re.escape(policy["github"]["full_name"]) + r"/pull/[1-9][0-9]*",
+                parsed.path,
+                re.IGNORECASE,
+            )
+        ):
+            raise ValueError("The saved pull request does not match the bound repository.")
         _, output = self._gh(
             "pr",
             "view",
             record["pr_url"],
             "--repo",
-            repository,
+            "github.com/" + policy["github"]["full_name"],
             "--json",
             "state,mergeCommit,headRefOid,baseRefName",
         )
         value = json.loads(output)
-        if not isinstance(value, dict):
-            raise ValueError("GitHub merge outcome could not be verified.")
+        if (
+            not isinstance(value, dict)
+            or value.get("headRefOid") != record["head"]
+            or value.get("baseRefName") != policy["base_branch"]
+            or value.get("state") not in {"OPEN", "CLOSED", "MERGED"}
+        ):
+            raise ValueError("The pull request identity or merge outcome could not be verified.")
+        record["evidence"]["last_github_observation"] = {
+            "at": now(),
+            "state": value["state"],
+            "head": value["headRefOid"],
+            "base": value["baseRefName"],
+        }
         record["evidence"]["github_merge_boundary"] = (
             "GitHub checks and rules apply. Head is matched atomically; base freshness is checked "
             "before merge and the resulting tree verified afterwards, not an atomic base compare."
         )
         if value.get("state") != "MERGED":
-            record["status"] = "awaiting_github_merge"
+            if value["state"] == "CLOSED":
+                record["status"] = "blocked"
+                raise ValueError("GitHub reports that the pull request closed without merging.")
             return None
         merged = (value.get("mergeCommit") or {}).get("oid")
         if not isinstance(merged, str) or not re.fullmatch(r"[a-f0-9]{40,64}", merged):
@@ -760,6 +799,138 @@ class IntegrationQueue:
         record["evidence"]["remote_merge"] = merged
         self._persist(record)
         return merged
+
+    def _verify_remote_merge(self, record, merged):
+        record["evidence"]["remote_merge"] = merged
+        self._persist(record)
+        self.git(self.store.source_root, "fetch", "--no-tags", "origin", merged)
+        expected = self.git(self.store.source_root, "rev-parse", record["candidate"] + "^{tree}")[1]
+        observed = self.git(self.store.source_root, "rev-parse", merged + "^{tree}")[1]
+        if (
+            observed != expected
+            or self.git(
+                self.store.source_root,
+                "merge-base",
+                "--is-ancestor",
+                record["head"],
+                merged,
+                check=False,
+            )[0]
+        ):
+            record["status"] = "merged_unverified"
+            raise ValueError(
+                "GitHub merged, but the result differs from the tested tree; review required."
+            )
+        record.update(status="merged_remotely", error=None)
+        # A delayed remote result verifies this candidate, not any newer group work.
+        current = False
+        try:
+            group = self.store.get("group", record["group_id"])
+            self._validate_source(Path(group["worktree"]))
+            current = (
+                _common(group["worktree"]) == _common(self.store.source_root)
+                and self.git(group["worktree"], "rev-parse", "HEAD")[1] == record["head"]
+                and not self.git(group["worktree"], "status", "--porcelain")[1]
+                and self._history(group) == record["evidence"]["history"]
+            )
+        except (ValueError, KeyError, OSError, RuntimeError, TimeoutError):
+            pass
+        record["evidence"]["group_completion_current"] = current
+        if current:
+            self.store.update("group", record["group_id"], status="integrated")
+
+    def reconcile(self, candidate_ids=None):
+        """Verify already requested merges without sending a new merge request."""
+        self._validate_repository()
+        if self.policy["mode"] != "repo_owner":
+            raise ValueError("Only Repo Owner projects have remote merge outcomes to reconcile.")
+        pending = {
+            "merge_requested",
+            "merge_outcome_unknown",
+            "awaiting_github_merge",
+            "merged_unverified",
+        }
+        records = []
+        with file_lock(self.store.base / "run.lock", blocking=False) as ownership:
+            self.owner_fd = ownership.fileno()
+            try:
+                if candidate_ids is None:
+                    with self.store.connect() as db:
+                        candidate_ids = [
+                            row[0]
+                            for row in db.execute(
+                                "SELECT id FROM engine_integrations "
+                                "WHERE status IN (?,?,?,?) "
+                                "AND COALESCE(json_extract(evidence,'$.archived'),0)=0 "
+                                "ORDER BY COALESCE(json_extract(evidence,'$.last_reconciled_at'),''),rowid LIMIT 100",
+                                tuple(sorted(pending)),
+                            )
+                        ]
+                elif (
+                    not candidate_ids
+                    or len(candidate_ids) != len(set(candidate_ids))
+                    or len(candidate_ids) > 100
+                ):
+                    raise ValueError("Select distinct integration candidates to reconcile.")
+                for identity in candidate_ids:
+                    if self._cancelled():
+                        raise CancelledError("Merge outcome reconciliation cancelled.")
+                    record = self._load(identity)
+                    if record["evidence"].get("archived"):
+                        raise ValueError("Archived integration candidates cannot be reconciled.")
+                    if record["status"] == "merged_remotely":
+                        records.append(record)
+                        continue
+                    if record["status"] not in pending:
+                        raise ValueError("Candidate has no pending or uncertain merge outcome.")
+                    previous = record["status"]
+                    records.append(record)
+                    try:
+                        policy = self._verified_policy(read_only=True)
+                        if any(
+                            value != policy[key]
+                            for key, value in record["evidence"]["policy"].items()
+                        ) or record["evidence"]["account"] != self._account(policy):
+                            raise ValueError(
+                                "GitHub account or repository policy changed; outcome was retained."
+                            )
+                        merged = self._read_merge_revision(record, policy)
+                        if merged:
+                            self._verify_remote_merge(record, merged)
+                        elif previous == "merge_requested":
+                            record.update(
+                                status="merge_outcome_unknown",
+                                error="GitHub has not reported a completed merge; no new request was sent.",
+                            )
+                        else:
+                            record["error"] = (
+                                None
+                                if previous == "awaiting_github_merge"
+                                else "GitHub has not verified the retained merge outcome."
+                            )
+                    except CancelledError:
+                        raise
+                    except (ValueError, KeyError, OSError, RuntimeError, TimeoutError) as error:
+                        record.update(
+                            status="merged_unverified"
+                            if record["evidence"].get("remote_merge")
+                            else "blocked"
+                            if record["status"] == "blocked"
+                            else "merge_outcome_unknown"
+                            if previous == "merge_requested"
+                            else previous,
+                            error=str(error)[:4000],
+                        )
+                    record["evidence"]["last_reconciled_at"] = now()
+                    self._persist(record)
+            finally:
+                self.owner_fd = None
+        return {
+            "status": "blocked"
+            if any(record.get("error") for record in records)
+            else self._completion_status(records),
+            "groups": records,
+        }
 
     def authorize(self, candidate_ids):
         """An explicit user action authorizes only the selected, still-exact owner candidates."""
@@ -778,10 +949,12 @@ class IntegrationQueue:
             try:
                 for identity in candidate_ids:
                     record = self._load(identity)
+                    if record["evidence"].get("archived"):
+                        raise ValueError("Archived integration candidates cannot be authorized.")
+                    if record["status"] != "awaiting_authorization":
+                        raise ValueError("Candidate is not awaiting user authorization.")
                     records.append(record)
                     try:
-                        if record["status"] != "awaiting_authorization":
-                            raise ValueError("Candidate is not awaiting user authorization.")
                         policy = self._verified_policy(merge=True)
                         binding = record["evidence"]["policy"]
                         if any(binding[key] != policy[key] for key in binding):
@@ -821,31 +994,7 @@ class IntegrationQueue:
                         self._persist(record)
                         merged = self._merge_pr(record, policy)
                         if merged:
-                            record["evidence"]["remote_merge"] = merged
-                            self.git(self.store.source_root, "fetch", "--no-tags", "origin", merged)
-                            expected = self.git(
-                                self.store.source_root, "rev-parse", record["candidate"] + "^{tree}"
-                            )[1]
-                            observed = self.git(
-                                self.store.source_root, "rev-parse", merged + "^{tree}"
-                            )[1]
-                            if (
-                                observed != expected
-                                or self.git(
-                                    self.store.source_root,
-                                    "merge-base",
-                                    "--is-ancestor",
-                                    record["head"],
-                                    merged,
-                                    check=False,
-                                )[0]
-                            ):
-                                record["status"] = "merged_unverified"
-                                raise ValueError(
-                                    "GitHub merged, but the result differs from the tested tree; review required."
-                                )
-                            record["status"] = "merged_remotely"
-                            self.store.update("group", record["group_id"], status="integrated")
+                            self._verify_remote_merge(record, merged)
                         self._persist(record)
                     except CancelledError:
                         raise

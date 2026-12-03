@@ -658,10 +658,11 @@ export function App() {
     const actionPending = Object.values(operations).some(item => item.kind === "action" && item.run?.run_id === target.run_id && active(item.status));
     return <section className="run-card" key={card.operation_id} aria-label={`Run for ${target.project.name}`}><strong>{card.kind === "execute" ? "Task run" : "Conversation run"} · {target.project.name}</strong>
       <p role="status">{run?.integrated ? "Changes applied" : (run?.status || card.status) + " · changes remain isolated"}</p>
+      {run?.archived && <p>Archived after source update. Its original outcome is retained.</p>}
       {engineRun && card.message && <p>{card.message}</p>}
       {card.error && <p role="alert">{card.error}</p>}
       <div className="button-row">{active(run?.status || card.status) ? <button disabled={actionPending} onClick={() => void actOnRun(target, "cancel")}>Cancel run</button> : engineRun ? <p>Task history retained.</p> : <>
-        {run?.status === "SUCCEEDED" && !run.integrated && <button disabled={actionPending || !projectAccess} onClick={() => void actOnRun(target, "apply")}>Apply Changes</button>}
+        {run?.status === "SUCCEEDED" && !run.integrated && !run.archived && <button disabled={actionPending || !projectAccess} onClick={() => void actOnRun(target, "apply")}>Apply Changes</button>}
         <button disabled={actionPending} onClick={() => {setDiscardTarget(target); setDiscardSummary("Reviewed this run and retained its outcome."); setModal("discard");}}>Discard</button>
       </>}</div></section>;
   })}</div>;

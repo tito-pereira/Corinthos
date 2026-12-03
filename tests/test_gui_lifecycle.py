@@ -94,6 +94,116 @@ def test_repository_snapshot_and_owner_authorization_have_explicit_admission(pro
     assert invoke(
         "gui.integrations.authorize", {"project": project, "candidate_ids": ["candidate"]}
     ) == {"ok": False, "error": "Paid required"}
+    assert invoke("gui.integrations.reconcile", {"project": project}) == {
+        "ok": False,
+        "error": "Paid required",
+    }
+
+
+def test_merge_reconciliation_is_async_and_never_uses_authorization(project, monkeypatch):
+    from corinthos.engine import api
+
+    calls = []
+
+    def reconcile(root, candidate_ids=None, *, cancelled):
+        calls.append((root, candidate_ids, cancelled()))
+        return {"status": "success", "groups": []}
+
+    monkeypatch.setattr(api, "reconcile_integrations", reconcile, raising=False)
+    monkeypatch.setattr(
+        api, "authorize_integrations", lambda *a, **k: pytest.fail("Unexpected merge authorization")
+    )
+    pending = invoke("gui.integrations.reconcile", {"project": project})
+    assert pending["ok"], pending
+    assert not calls
+    result = perform(pending)
+    assert result["status"] == "SUCCEEDED", result
+    assert calls == [(project["root"], None, False)]
+
+
+def test_archived_runtime_projection_preserves_original_outcome(project, monkeypatch):
+    value = {
+        "run_id": "old-run",
+        "skill": "conversation",
+        "status": "SUCCEEDED",
+        "integrated": False,
+        "error": None,
+        "archived": True,
+        "archive_reason": "Source updated",
+        "output_tail": "Original result",
+    }
+    monkeypatch.setattr(gui.runtime, "get", lambda *a, **k: value)
+    monkeypatch.setattr(gui.runtime, "list_runs", lambda *a, **k: [value])
+    result = gui.run_get(project, "old-run")
+    assert result["status"] == "SUCCEEDED"
+    assert result["integrated"] is False
+    assert result["error"] is None
+    assert result["archived"] is True
+    assert gui.runs(project)["runs"][0]["archived"] is True
+
+
+def test_archived_engine_run_preserves_verified_outcome(project):
+    from corinthos.engine.execution_context import ExecutionContext, new_id
+    from corinthos.engine.integration import IntegrationQueue
+
+    store = EngineStore(project["root"])
+    context = ExecutionContext(store.project_id, new_id(), str(store.source_root))
+    store.new_run(context)
+    store.finish_run(context.run_id, "success")
+    IntegrationQueue(store.root)
+    with store.connect() as db:
+        db.execute(
+            "INSERT INTO engine_integrations VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                new_id(),
+                context.run_id,
+                "group",
+                str(store.source_root),
+                "head",
+                "base",
+                "candidate",
+                "merged_remotely",
+                None,
+                '{"archived":true}',
+                None,
+                "2026-12-03",
+            ),
+        )
+    result = gui.run_get(project, context.run_id)
+    assert result["status"] == "SUCCEEDED"
+    assert result["integrated"] is True
+    assert result["archived"] is True
+
+
+def test_integration_operation_bounds_outer_projection_without_losing_status(project):
+    import json
+
+    integration = {
+        "status": "success",
+        "groups": [
+            {"id": str(index), "status": "merged_remotely", "error": "\u754c" * 985}
+            for index in range(8)
+        ],
+        "detail_counts": {"groups": 8},
+        "details_truncated": False,
+    }
+    assert len(json.dumps(integration).encode()) < 50_000
+    stored = {
+        "operation_id": "operation",
+        "kind": "integration",
+        "status": "SUCCEEDED",
+        "phase": "Complete",
+        "project": {**project, "description": "\u754c" * 4000},
+        "result": {"integration": integration},
+    }
+    projected = gui._view_op(stored)
+    assert len(json.dumps(projected).encode()) <= 48_000
+    assert projected["project"]["project_id"] == project["project_id"]
+    assert projected["project"]["description_truncated"]
+    assert projected["result"]["integration"]["status"] == "success"
+    assert projected["result"]["integration"]["detail_counts"]["groups"] == 8
+    assert projected["result"]["integration"]["details_truncated"]
+    assert len(integration["groups"]) == 8
 
 
 @pytest.mark.parametrize(

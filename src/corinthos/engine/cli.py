@@ -33,6 +33,7 @@ def parser():
         "report",
         "integrations",
         "authorize-integrations",
+        "reconcile-integrations",
     ):
         command = commands.add_parser(action)
         command.add_argument("--root", required=True)
@@ -44,6 +45,12 @@ def parser():
                 action="append",
                 required=True,
                 help="Authorize this exact tested owner-mode candidate to merge on GitHub.",
+            )
+        if action == "reconcile-integrations":
+            command.add_argument(
+                "--candidate",
+                action="append",
+                help="Recheck a saved merge outcome without sending a merge request.",
             )
         if action in {"attempt", "export"}:
             command.add_argument("--task", required=True)
@@ -137,6 +144,8 @@ def execute(args):
         return api.integrations(args.root, cursor=args.cursor)
     if args.action == "authorize-integrations":
         return api.authorize_integrations(args.root, args.candidate)
+    if args.action == "reconcile-integrations":
+        return api.reconcile_integrations(args.root, args.candidate)
     if args.action == "report":
         if args.full:
             with CoreEngine(args.root) as engine:
@@ -236,7 +245,14 @@ def main(argv=None):
         print(json.dumps(value, ensure_ascii=True, indent=2))
         return (
             2
-            if args.action in {"run", "codemaster", "integrate", "authorize-integrations"}
+            if args.action
+            in {
+                "run",
+                "codemaster",
+                "integrate",
+                "authorize-integrations",
+                "reconcile-integrations",
+            }
             and value.get("status")
             not in {
                 "success",

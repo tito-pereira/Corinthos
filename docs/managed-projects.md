@@ -64,10 +64,14 @@ corinthos project repository --root MANAGED_PROJECT set --mode repo_owner
 corinthos project repository --root MANAGED_PROJECT connect
 corinthos project repository --root MANAGED_PROJECT verify
 corinthos engine integrations --root MANAGED_PROJECT
+corinthos engine integrations --root MANAGED_PROJECT --cursor NEXT_CURSOR
 corinthos engine authorize-integrations --root MANAGED_PROJECT --candidate CANDIDATE_ID
+corinthos engine reconcile-integrations --root MANAGED_PROJECT
 ```
 
 Repo Owner retains tested candidates awaiting explicit user authorization. Authorization rechecks the policy, account, repository and candidate evidence, then uses GitHub's normal merge path and permissions/rules. Repo Collaborator publishes one pull request per accepted group/orchestrator and awaits its maintainer; it never updates upstream main through the core. No Repo needs no GitHub connection: Python fast-forwards its actual local main to the exact tested candidate and keeps the checkout/index consistent. `--local` remains a separate validate-only option in every mode.
+
+Candidate pages retain stable ordering when a result changes. Reconciliation checks an already requested merge against its bound PR, tested tree and ancestry; it never sends another merge request. Queued or uncertain outcomes remain labelled until verification succeeds. Archived records retain their original integration outcome separately from archival and cannot be authorized again.
 
 Changing a policy invalidates old prepared requests. Source migrations are explicit; selecting a different mode must not silently move or delete source. Native AI clients retain their ambient OS/MCP capabilities: the core's publication policy is not an operating-system sandbox.
 
@@ -86,9 +90,13 @@ corinthos project purge --project-id PROJECT_ID --confirm
 
 Restore retains the original project identity and checks the chosen slot again. For connected source, stored GitHub remote identity and commit lineage are identification clues; a folder name alone proves nothing. Missing or unrelated source asks for a new path, cancellation or permanent deletion. `--repository NEW_PATH` supplies a replacement location to inspection/restoration.
 
+Update requires matching retained and current GitHub identity; local and other non-GitHub origins remain eligible for Maintain. The checkout must be the actual bound repository root. Nested Git repositories/worktrees are preserved by refusing unsupported replacement or recovery cleanup. Dead operation records are reconciled from ownership before lifecycle recovery; live workers and genuine startup queues still exclude changes.
+
 Maintain Local Version preserves local source, context and stopped task records. Update Local Version downloads and verifies a pinned remote main before changing usable source. A clean main can fast-forward; conflicts, local changes or divergence use the approved replacement of the local checkout with the staged main. This discards local code in that checkout. After source succeeds, old groups/tasks are archived and stale integration actions invalidated; attempts/reports remain. Graphify and generated technical context refresh, while authored project purpose, decisions and documentation edits remain retained. A refresh failure keeps the new code in recoverable Trash with an explicit incomplete result; Retry Update must finish analysis before active use.
 
 No Repo restores its retained canonical local source without a GitHub update choice. Permanent deletion is restricted to an inactive, owned managed project root. It deletes No Repo's canonical source along with project data; external repositories are always preserved. Interrupted source swaps and deletion retain recovery state for retry.
+
+Archival preserves terminal run status, original error and whether output was actually integrated. A separate archive marker prevents applying old output after Update. Cancellation reaches the default technical analyzer; cancelling after source replacement retains that successful source and recoverable project data.
 
 ## Testing and CI
 

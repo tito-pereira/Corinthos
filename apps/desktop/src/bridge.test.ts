@@ -78,6 +78,13 @@ describe("current GUI contracts", () => {
     await bridge.runAction(project, "run", "discard", "Retained outcome");
     expect(invoke).toHaveBeenLastCalledWith("workspace_request", {method: "gui.run.action", params: {project, run_id: "run", action: "discard", summary: "Retained outcome"}});
   });
+  it("keeps merge reconciliation separate from authorization and bound to the project", async () => {
+    invoke.mockResolvedValue({ok:true,value:{operation_id:"reconcile"}});
+    await bridge.reconcileIntegrations(project);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.integrations.reconcile",params:{project}});
+    await bridge.reconcileIntegrations(project,["pending"]);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.integrations.reconcile",params:{project,candidate_ids:["pending"]}});
+  });
   it("uses conversation identity/cursor and retains separate Update finish", async () => {
     invoke.mockResolvedValue({ok: true, value: {}});
     await bridge.output("conversation-A", "run-A", 3);

@@ -12,6 +12,8 @@ For a new manual execution, use `corinthos engine codemaster --root PROJECT --gr
 
 The stored repository mode controls publication. Repo Collaborator stops at one pull request per accepted group. Repo Owner retains an exact tested candidate awaiting explicit user authorization; inspect with `corinthos engine integrations --root PROJECT` and authorize selected IDs only when the user requests it with `corinthos engine authorize-integrations --root PROJECT --candidate CANDIDATE_ID`. No Repo integrates the tested candidate into its owned local Git main without GitHub. All modes retain the paid-provider requirement. Workers must not push, open pull requests or merge independently; Python checks current policy, source and verified GitHub capabilities. A requested mode is not proof of GitHub ownership or permission.
 
+For a queued or uncertain merge response, use `corinthos engine reconcile-integrations --root PROJECT`, optionally adding `--candidate CANDIDATE_ID`. This verifies the existing request without submitting another merge. Keep unresolved outcomes explicit, and do not authorize archived candidates or treat archived output as applied.
+
 ## Required Actions
 
 1. Run `corinthos engine context --root PROJECT --stage codemaster`, adding `--attempt ATTEMPT_ID` when supplied. Project-scoped operations may also receive `--group GROUP_ID` or `--task TASK_ID`. Replace placeholders with the bound identifiers.

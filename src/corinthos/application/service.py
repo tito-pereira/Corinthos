@@ -119,6 +119,7 @@ OPERATIONS = {
     "gui.repository.action": gui.repository_action,
     "gui.integrations.get": gui.integrations_get,
     "gui.integrations.authorize": gui.integrations_authorize,
+    "gui.integrations.reconcile": gui.integrations_reconcile,
     "gui.execute": gui.execute_tasks,
     "gui.run.action": gui.run_action,
     "gui.run.get": gui.run_get,
@@ -148,6 +149,7 @@ def _admit(method, params):
         "gui.repository.action",
         "gui.integrations.get",
         "gui.integrations.authorize",
+        "gui.integrations.reconcile",
         "gui.execute",
         "gui.conversation.send",
     }

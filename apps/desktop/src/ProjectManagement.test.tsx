@@ -97,6 +97,41 @@ describe("project lifecycle management",()=>{
 });
 
 describe("repository candidate authorization",()=>{
+  it("clears an older-page selection when refreshing replaces the loaded snapshot",async()=>{
+    const authorize=vi.spyOn(bridge,"authorizeIntegrations").mockImplementation(async()=>operation("integration"));
+    vi.mocked(bridge.integrations)
+      .mockResolvedValueOnce({project_id:project.project_id,mode:"repo_owner",generation:"policy-one",candidates:[{id:"newer",title:"Newer",status:"awaiting_authorization"}],next_cursor:12})
+      .mockResolvedValueOnce({project_id:project.project_id,mode:"repo_owner",generation:"policy-one",candidates:[{id:"older",title:"Older",status:"awaiting_authorization"}],next_cursor:null})
+      .mockResolvedValueOnce({project_id:project.project_id,mode:"repo_owner",generation:"policy-one",candidates:[{id:"newer",title:"Newer",status:"awaiting_authorization"}],next_cursor:null});
+    await render("repository");await click("Load more candidates");
+    await act(async()=>{host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")[1].click();});
+    await click("Refresh repository status");
+    expect(host.textContent).not.toContain("Authorize selected merges");
+    expect(host.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(false);
+    await act(async()=>{host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click();});
+    await click("Authorize selected merges");
+    expect(authorize).toHaveBeenCalledExactlyOnceWith(project,["newer"]);
+  });
+
+  it("keeps archived candidate outcomes visible without offering their authorization",async()=>{
+    vi.mocked(bridge.integrations).mockResolvedValue({project_id:project.project_id,mode:"repo_owner",generation:"policy-one",candidates:[{id:"archived",title:"Old tested change",status:"awaiting_authorization",archived:true},{id:"current",title:"Current change",status:"awaiting_authorization"}]});
+    await render("repository");
+    expect(host.textContent).toContain("Old tested change");
+    expect(host.textContent).toContain("Archived");
+    expect(host.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
+  });
+
+  it("refreshes merge outcomes through an explicit operation without authorizing a merge",async()=>{
+    const reconcile=vi.spyOn(bridge,"reconcileIntegrations").mockImplementation(async()=>operation("integration"));
+    const authorize=vi.spyOn(bridge,"authorizeIntegrations");
+    vi.mocked(bridge.integrations).mockResolvedValue({project_id:project.project_id,mode:"repo_owner",generation:"policy-one",candidates:[{id:"queued",title:"Queued change",status:"awaiting_github_merge"}]});
+    await render("repository");await click("Refresh merge outcomes");
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith(project);
+    expect(authorize).not.toHaveBeenCalled();
+    await complete({integration:{status:"success",groups:[{id:"queued",title:"Queued change",status:"merged_remotely"}]}},{kind:"integration"});
+    expect(bridge.integrations).toHaveBeenCalledTimes(2);
+  });
+
   it("loads older bounded candidate pages before authorizing a selected older candidate",async()=>{
     const authorize=vi.spyOn(bridge,"authorizeIntegrations").mockImplementation(async()=>operation("integration"));
     vi.mocked(bridge.integrations)
@@ -132,5 +167,6 @@ describe("repository candidate authorization",()=>{
     expect(host.querySelector("a")?.getAttribute("href")).toBe("https://github.com/fixture-owner/repository/pull/1");
     expect(host.querySelector("input[type=checkbox]")).toBeNull();
     expect(host.textContent).not.toContain("Authorize selected merges");
+    expect(host.textContent).not.toContain("Refresh merge outcomes");
   });
 });

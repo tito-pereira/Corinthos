@@ -7,6 +7,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import time
 from concurrent.futures import CancelledError
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -19,6 +20,7 @@ from corinthos.repositories import (
     _git,
     capture_repository_clues,
     configure_repository,
+    github_repository_name,
     verify_repository_clues,
 )
 from corinthos.user_state import state_root, update_state
@@ -99,6 +101,31 @@ def _busy(project, exclude_operation=None):
             bound.get("project_id") == project["project_id"]
             and operation.get("status") in runtime.ACTIVE
         ):
+            identity = operation.get("operation_id")
+            valid_owner = (
+                isinstance(identity, str)
+                and re.fullmatch(r"[a-f0-9]{32}", identity)
+                and path.stem == identity
+                and operation.get("run_id") == identity
+                and type(operation.get("created_at")) in {int, float}
+            )
+            if valid_owner:
+                with file_lock(path.with_suffix(".lock"), blocking=False):
+                    operation = read_json(path)
+                    if not isinstance(operation, dict) or operation.get("operation_id") != identity:
+                        raise ConflictError(
+                            "GUI operation identity changed; retained data was preserved."
+                        )
+                    if operation.get("status") not in runtime.ACTIVE:
+                        continue
+                    if not runtime._alive(state_root() / "gui", operation):
+                        operation.update(
+                            status="INTERRUPTED",
+                            error="The operation worker exited. Owned staging and isolated outputs were preserved.",
+                            updated_at=time.time(),
+                        )
+                        atomic_json(path, operation)
+                        continue
             raise ConflictError(
                 "This project has active or queued work; stop it and wait before changing its lifecycle."
             )
@@ -235,7 +262,7 @@ def inspect_restore(catalog, identity, repository=None, *, cancelled=lambda: Fal
         local_head=match["current"].get("head"),
         source_changed=match["source_changed"],
     )
-    if result["local_head"]:
+    if result["local_head"] and match["remote_match"] is True:
         try:
             result["remote_head"] = _remote_main(chosen, cancelled=cancelled)
             result["update_available"] = result["remote_head"] != result["local_head"]
@@ -264,12 +291,24 @@ def _remove(path):
     shutil.rmtree(path, onerror=writable)
 
 
-def _stage_main(source, cancelled):
+def _github_origin(source, expected):
+    expected_name = github_repository_name(expected)
+    code, remote = _git(source, "remote", "get-url", "origin", check=False)
+    if code or not expected_name or github_repository_name(remote) != expected_name:
+        raise ValueError(
+            "Update requires the retained matching GitHub origin; local source was preserved."
+        )
+    code, staging_remote = _git(source.parent, "ls-remote", "--get-url", remote, check=False)
+    if code or github_repository_name(staging_remote) != expected_name:
+        raise ValueError("GitHub origin changed for source staging; local source was preserved.")
+    return remote
+
+
+def _stage_main(source, cancelled, expected_remote):
     _check_cancel(cancelled)
+    _github_origin(source, expected_remote)
     revision = _remote_main(source, cancelled=cancelled)
-    code, remote = _git(source, "config", "--get", "remote.origin.url", check=False)
-    if code or not remote or remote.startswith("ext::"):
-        raise ValueError("A usable origin is required before updating source.")
+    remote = _github_origin(source, expected_remote)
     stage = source.parent / (".corinthos-main-" + uuid4().hex)
     hooks = stage.parent / (stage.name + "-hooks")
     hooks.mkdir()
@@ -362,6 +401,7 @@ def _recover_replacement(catalog, store):
             _set_meta(store, restore_main_revision=revision, analysis_status="incomplete")
             _archive(store)
             _state(catalog, store, "trashed", source_updated=True)
+        _replacement_boundary(previous, store)
         _remove(previous)
     else:
         _remove(stage)
@@ -394,7 +434,8 @@ def _recover_update(catalog, store):
     atomic_json(journal, {**value, "status": status})
 
 
-def _replace(source, stage, store, revision):
+def _replacement_boundary(source, store):
+    plain_path(source)
     if not (source / ".git").is_dir():
         raise ValueError(
             "Replacing a linked Git worktree is unsupported; its source was preserved."
@@ -409,7 +450,16 @@ def _replace(source, stage, store, revision):
             raise ValueError(
                 "Another linked worktree uses this checkout; its source was preserved."
             )
-    _tree(source)
+    for child in source.rglob("*"):
+        plain_path(child, file=child.is_file())
+        if child.name.casefold() == ".git" and child.parent != source:
+            raise ValueError(
+                "Nested Git storage was preserved; select an ordinary standalone checkout."
+            )
+
+
+def _replace(source, stage, store, revision):
+    _replacement_boundary(source, store)
     backup = source.parent / (".corinthos-previous-" + uuid4().hex)
     journal = store.base / "source-replacement.json"
     value = {
@@ -438,6 +488,7 @@ def _replace(source, stage, store, revision):
 
 
 def _archive(store):
+    stamp = now()
     with store.connect() as db:
         db.execute("UPDATE engine_groups SET status='archived'")
         db.execute("UPDATE engine_tasks SET status='archived'")
@@ -452,17 +503,20 @@ def _archive(store):
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "engine_integrations" in tables:
             db.execute(
-                "UPDATE engine_integrations SET status='archived' WHERE status NOT IN ('integrated','merged','integrated_locally')"
+                "UPDATE engine_integrations SET evidence=json_set(evidence,'$.archived',json('true'),'$.archived_at',?)",
+                (stamp,),
             )
     runs_path = store.root / "agents/runtime/runs.json"
     runs = read_json(runs_path)
     if isinstance(runs, dict):
         for run in runs.values():
             run.update(
-                status="INTERRUPTED",
-                integrated=True,
-                error="Archived after source update; old output cannot be applied.",
+                archived=True,
+                archived_at=stamp,
+                archive_reason="Archived after source update; old output cannot be applied.",
             )
+            if run.get("status") in {"STARTING", "RUNNING"}:
+                run.update(status="INTERRUPTED", error=run["archive_reason"])
         atomic_json(runs_path, runs)
 
 
@@ -506,6 +560,11 @@ def restore(
                         "No Repo projects restore their retained local source without GitHub updates."
                     )
                 source = Path(catalog._repository(store.source_root))
+                retained = json.loads(_saved(catalog, identity).get("clues") or "{}")
+                if not retained:
+                    retained = json.loads(_meta(store).get("repository_clues", "{}"))
+                expected_remote = retained.get("remote")
+                _github_origin(source, expected_remote)
                 for other in catalog.list():
                     bound = Path(other["repository"]) if other.get("repository") else None
                     if (
@@ -525,7 +584,8 @@ def restore(
                     )
                 if phase:
                     phase("Downloading and verifying GitHub main")
-                stage, revision = _stage_main(source, cancelled)
+                _replacement_boundary(source, store)
+                stage, revision = _stage_main(source, cancelled, expected_remote)
                 _check_cancel(cancelled)
                 update_journal = store.base / "source-update.json"
                 update = {
@@ -576,7 +636,9 @@ def restore(
                 if analyzer is None:
                     from corinthos.analysis import analyze_project
 
-                    analyzer = analyze_project
+                    def analyzer(project):
+                        return analyze_project(project, cancelled=cancelled)
+
                 refreshed = catalog._import(project, analyzer, locked=True)
                 incomplete = bool(refreshed.get("import_error"))
                 _set_meta(store, analysis_status="incomplete" if incomplete else "current")

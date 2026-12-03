@@ -291,6 +291,26 @@ def _view_op(value):
     result["result"] = {
         key: item for key, item in value.get("result", {}).items() if key not in {"project", "run"}
     }
+    if value["kind"] == "integration":
+        if result.get("project"):
+            project = dict(result["project"])
+            description = project.get("description", "").encode("utf-8")
+            if len(description) > 512:
+                project.update(
+                    description=description[:512].decode("utf-8", errors="ignore"),
+                    description_truncated=True,
+                )
+            result["project"] = project
+        integration = result["result"].get("integration")
+        if isinstance(integration, dict):
+            groups = list(integration.get("groups", []))
+            integration = {**integration, "groups": groups}
+            result["result"]["integration"] = integration
+            while len(json.dumps(result).encode()) > 48_000 and groups:
+                groups.pop()
+                integration["details_truncated"] = True
+        if len(json.dumps(result).encode()) > 48_000:
+            raise IntegrityError("Integration status exceeds the supported transport budget.")
     return result
 
 
@@ -629,6 +649,20 @@ def integrations_authorize(project, candidate_ids):
     return _start("integration", {"candidate_ids": candidate_ids}, project=selected)
 
 
+def integrations_reconcile(project, candidate_ids=None):
+    _, selected = _catalog_project(project)
+    if candidate_ids is not None and (
+        not isinstance(candidate_ids, list)
+        or not 1 <= len(candidate_ids) <= 100
+        or any(not isinstance(item, str) or not item or len(item) > 160 for item in candidate_ids)
+        or len(set(candidate_ids)) != len(candidate_ids)
+    ):
+        raise IntegrityError("Select a bounded list of retained integration candidates.")
+    return _start(
+        "integration", {"action": "reconcile", "candidate_ids": candidate_ids}, project=selected
+    )
+
+
 def _management_work(identity, op):
     from corinthos import repositories
 
@@ -708,10 +742,17 @@ def _management_work(identity, op):
         else:
             result = repositories.verify_github(project["root"], cancelled=cancelled)
         return {"repository": result, "message": "Repository configuration refreshed."}
-    from corinthos.engine.api import authorize_integrations
-
-    phase("Revalidating authorized integration candidates")
-    result = authorize_integrations(project["root"], payload["candidate_ids"], cancelled=cancelled)
+    reconcile = payload.get("action") == "reconcile"
+    phase(
+        "Checking GitHub merge outcomes"
+        if reconcile
+        else "Revalidating authorized integration candidates"
+    )
+    if reconcile:
+        from corinthos.engine.api import reconcile_integrations as action
+    else:
+        from corinthos.engine.api import authorize_integrations as action
+    result = action(project["root"], payload["candidate_ids"], cancelled=cancelled)
     return {
         "integration": result,
         "message": "GitHub integration result: " + result["status"] + ".",
@@ -1336,7 +1377,7 @@ def run_get(project, run_id):
             ).fetchone()
             candidates = (
                 db.execute(
-                    "SELECT status FROM engine_integrations WHERE run_id=?", (run_id,)
+                    "SELECT status,evidence FROM engine_integrations WHERE run_id=?", (run_id,)
                 ).fetchall()
                 if has_candidates
                 else []
@@ -1353,6 +1394,8 @@ def run_get(project, run_id):
                 "run_id": run_id,
                 "engine": True,
                 "status": status,
+                "archived": bool(candidates)
+                and all(json.loads(row["evidence"]).get("archived") is True for row in candidates),
                 "integrated": bool(candidates)
                 and all(
                     row["status"]
@@ -1364,14 +1407,24 @@ def run_get(project, run_id):
             }
     value = runtime.get(project["root"], run_id, blocking=False)
     return {
-        key: value.get(key) for key in ("run_id", "status", "integrated", "error", "output_tail")
+        **{
+            key: value.get(key)
+            for key in ("run_id", "status", "integrated", "error", "output_tail", "archive_reason")
+        },
+        "archived": bool(value.get("archived")),
     }
 
 
 def runs(project):
     project = _project(project)
     rows = [
-        {key: value.get(key) for key in ("run_id", "skill", "status", "integrated", "error")}
+        {
+            **{
+                key: value.get(key)
+                for key in ("run_id", "skill", "status", "integrated", "error", "archive_reason")
+            },
+            "archived": bool(value.get("archived")),
+        }
         for value in runtime.list_runs(project["root"], blocking=False)
         if value["skill"] in {"conversation", "orchestrator"}
     ]

@@ -99,3 +99,24 @@ def test_authorization_cli_returns_failure_for_unverified_completion(
         == 2
     )
     assert json.loads(capsys.readouterr().out)["status"] == status
+
+
+@pytest.mark.parametrize("status,expected", [("success", 0), ("merge_outcome_unknown", 2)])
+def test_reconciliation_cli_is_explicit_and_retains_failure_status(
+    tmp_path, capsys, monkeypatch, status, expected
+):
+    received = []
+
+    def reconcile(root, ids):
+        received.extend(ids)
+        return {"status": status, "groups": []}
+
+    monkeypatch.setattr("corinthos.engine.api.reconcile_integrations", reconcile)
+    assert (
+        standalone(
+            ["reconcile-integrations", "--root", str(tmp_path), "--candidate", "saved-candidate"]
+        )
+        == expected
+    )
+    assert received == ["saved-candidate"]
+    assert json.loads(capsys.readouterr().out)["status"] == status

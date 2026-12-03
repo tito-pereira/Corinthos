@@ -109,6 +109,8 @@ The full pipeline plans empty groups, executes ordered tasks and serially tests/
 
 The standalone distribution also includes `project trash`, `trashed`, `restore-inspect`, `restore --strategy maintain|update`, `purge --confirm` and `repository get|set|verify|connect`. See [managed project lifecycle and repository policy](managed-projects.md) before Update or permanent deletion. Archived groups/tasks stay in SQL history and are omitted from active CLI lists; `--include-archived` includes them explicitly.
 
+Use `engine integrations --cursor NEXT_CURSOR` for later candidate pages. `engine reconcile-integrations --root PROJECT`, optionally restricted with repeated `--candidate ID`, verifies already requested GitHub merge outcomes without sending another merge. Archived candidate outcomes remain readable and cannot be authorized again.
+
 For the task loop alone:
 
 ```text

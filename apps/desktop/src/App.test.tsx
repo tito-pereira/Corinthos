@@ -666,6 +666,18 @@ describe("project GUI and Settings",()=>{
     expect(Array.from(host.querySelectorAll(".run-card button")).map(button=>button.textContent)).not.toContain("Apply Changes");
     expect(Array.from(host.querySelectorAll(".run-card button")).map(button=>button.textContent)).not.toContain("Discard");
   });
+  it("keeps an archived successful runtime result visible without an Apply action",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.runs")return{ok:true,value:{runs:[{run_id:"archived-run",skill:"conversation",status:"SUCCEEDED",integrated:false,error:null,archived:true}]}};
+      return normalInvoke(command,args);
+    });
+    await render();await click("Resume Project");await click("... Choose Other");
+    const card=host.querySelector(".run-card");
+    expect(card?.textContent).toContain("Archived");
+    expect(card?.textContent).toContain("SUCCEEDED");
+    expect(Array.from(card!.querySelectorAll("button")).map(button=>button.textContent)).not.toContain("Apply Changes");
+  });
   it("retires discarded runs without polling removed artifacts",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
     let discarded=false;

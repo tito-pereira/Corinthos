@@ -11,7 +11,7 @@ const WORKSPACE_METHODS: &[&str] = &[
     "gui.conversation.open", "gui.conversation.get", "gui.conversation.send", "gui.conversation.output",
     "gui.summary", "gui.idea.add", "gui.execute", "gui.run.action", "gui.run.get", "gui.runs", "gui.provider.configure",
     "gui.trash", "gui.lifecycle", "gui.repository.get", "gui.repository.action",
-    "gui.integrations.get", "gui.integrations.authorize",
+    "gui.integrations.get", "gui.integrations.authorize", "gui.integrations.reconcile",
     "engine.status", "engine.report",
     "gui.providers.get", "gui.provider.connect", "gui.provider.refresh",
     "gui.provider.disconnect", "gui.provider.models.set",

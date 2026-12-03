@@ -86,6 +86,15 @@ def authorize_integrations(root, candidate_ids, *, cancelled=lambda: False):
     return _bounded(result, {"groups": result["groups"]})
 
 
+def reconcile_integrations(root, candidate_ids=None, *, cancelled=lambda: False):
+    from corinthos.engine.integration import IntegrationQueue
+
+    queue = IntegrationQueue(root, cancelled=cancelled)
+    result = queue.reconcile(candidate_ids)
+    result["groups"] = [queue.summary(record) for record in result["groups"]]
+    return _bounded(result, {"groups": result["groups"]})
+
+
 def _bounded(value, sequences):
     counts = {name: len(rows) for name, rows in sequences.items()}
     for rows in sequences.values():

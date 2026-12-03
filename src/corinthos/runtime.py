@@ -75,6 +75,7 @@ def _read_runs(root):
             or run.get("workspace") != str(directory / "runs" / identity / "workspace")
             or type(run.get("created_at")) not in {int, float}
             or type(run.get("integrated")) is not bool
+            or ("archived" in run and type(run["archived"]) is not bool)
         ):
             raise IntegrityError("Run metadata is invalid or belongs to a different project.")
         _claims(run.get("claims"))
@@ -597,6 +598,8 @@ def integrate(root, run_id):
     with file_lock(_directory(root) / "project.lock"):
         runs = _read_runs(root)
         run = runs.get(run_id)
+        if run is not None and run.get("archived"):
+            raise ConflictError("Archived output cannot be applied after a source update.")
         if run is None or run["status"] != "SUCCEEDED" or run["integrated"]:
             raise ConflictError("Only a successful, not-yet-integrated run can be integrated.")
         before = read_json(

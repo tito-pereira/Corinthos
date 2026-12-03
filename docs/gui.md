@@ -34,6 +34,8 @@ Delete Project appears below Execute Task with extra spacing. Confirmation moves
 
 The selected project's Repository dialog shows its policy, source and separate GitHub connection/capability state. External Owner/Collaborator policy changes are explicit; source-kind migration is not performed by a setting flip. Owner candidates need explicit selection/authorization before GitHub main integration. Collaborator PRs stay awaiting their maintainer; No Repo integrates its tested local main without GitHub. Queued or uncertain remote outcomes retain those labels. Closing a dialog does not silently cancel a running operation; progress and cancellation remain available.
 
+Refreshing the candidate snapshot clears old selections; Load more keeps the already loaded selection visible. Merge-outcome refresh verifies an existing request without authorizing or submitting another merge. Archived runs and candidates keep their original result with an archive annotation; old output cannot be applied or authorized again.
+
 ## Ideas, tasks and project changes
 
 Idea List includes authoritative engine ideas, SQL decisions and retained authored decision text. Add New Idea saves a title and optional description into the originally selected project's SQLite records and refreshes the list. Task List opens active implementation groups, corresponding to the older implementation-group Markdown view; archived groups remain retained history and are excluded from execution selection. Both windows show exactly `Nothing Yet` when empty. Bounded pages expose Load more so later records remain reachable. Access errors remain errors. Opening lists, recents or group selection never dispatches a provider.

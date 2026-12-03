@@ -67,6 +67,7 @@ GUI operations return `{ok: true, value: ...}` or a bounded `{ok: false, error: 
 | `gui.trash`, `gui.lifecycle` | Bounded retained-project list; asynchronous identity inspection, Trash, Restore and owned permanent deletion. |
 | `gui.repository.get/action` | Stored mode/source and verified GitHub capabilities; asynchronous policy configuration, connection and verification. |
 | `gui.integrations.get/authorize` | Safe tested-candidate summaries and explicit selected-candidate Owner merge authorization. |
+| `gui.integrations.reconcile` | Asynchronous verification of previously requested merges, without another merge request. |
 | `gui.runs`, `gui.run.get/action` | Origin-bound retained runs and existing Apply/Discard/Cancel operations. Status reads fail promptly when integration owns the project lock. |
 | `gui.provider.configure` | Legacy explicit executable/argument extension; it does not establish paid-account proof. |
 
