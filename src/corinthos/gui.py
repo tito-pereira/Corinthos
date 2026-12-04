@@ -186,7 +186,13 @@ def atlas(cursor=0, revision=None):
     total = len(snapshot["projects"])
     current_revision = hashlib.sha256(
         json.dumps(
-            [(project["project_id"], project["atlas_slot"]) for project in snapshot["projects"]],
+            {
+                "projects": [
+                    (project["project_id"], project["atlas_slot"])
+                    for project in snapshot["projects"]
+                ],
+                "reserved_slots": snapshot["reserved_slots"],
+            },
             separators=(",", ":"),
         ).encode()
     ).hexdigest()

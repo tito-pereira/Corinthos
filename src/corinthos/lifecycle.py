@@ -9,7 +9,7 @@ import sqlite3
 import stat
 import time
 from concurrent.futures import CancelledError
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -138,30 +138,49 @@ def _busy(project, exclude_operation=None):
 
 
 @contextmanager
-def _owned(catalog, identity, exclude_operation=None):
-    with file_lock(catalog.home / "state/catalog.lock"):
-        project = catalog.get(identity, include_trashed=True)
-        store = EngineStore(project["root"])
-        with (
-            file_lock(store.base / "project.lock", blocking=False),
-            file_lock(store.base / "run.lock", blocking=False),
-        ):
+def _owned(
+    catalog,
+    identity,
+    exclude_operation=None,
+    *,
+    repository=None,
+    atlas_slot=None,
+    reserve_slot=False,
+):
+    with ExitStack() as ownership:
+        with file_lock(catalog.home / "state/catalog.lock"):
+            project = catalog.get(identity, include_trashed=True)
+            store = EngineStore(project["root"])
+            ownership.enter_context(file_lock(store.base / "project.lock", blocking=False))
+            ownership.enter_context(file_lock(store.base / "run.lock", blocking=False))
             _busy(project, exclude_operation)
+        if reserve_slot and project["lifecycle"] == "active":
+            raise ValueError("Only projects in Trash can be restored.")
+        with catalog._operation(
+            identity,
+            store.source_root,
+            additional_source=repository,
+            atlas_slot=atlas_slot,
+            reserve_slot=reserve_slot,
+            recover=True,
+        ) as (owner, slot):
             _recover_replacement(catalog, store)
             _recover_update(catalog, store)
-            yield project, store
+            yield project, store, owner, slot
 
 
 def trash(catalog, identity, *, exclude_operation=None):
-    with _owned(catalog, identity, exclude_operation) as (project, store):
+    with _owned(catalog, identity, exclude_operation) as (project, store, _, _):
         if project["lifecycle"] == "active":
             clues = (
                 capture_repository_clues(store.source_root) if store.source_root.is_dir() else {}
             )
-            _state(catalog, store, "trashed", clues=clues, source_updated=False)
-        with catalog._connect() as db:
-            db.execute("DELETE FROM atlas_slots WHERE project_id=?", (identity,))
-            db.execute("DELETE FROM atlas_registered_projects WHERE project_id=?", (identity,))
+        with file_lock(catalog.home / "state/catalog.lock"):
+            if project["lifecycle"] == "active":
+                _state(catalog, store, "trashed", clues=clues, source_updated=False)
+            with catalog._connect() as db:
+                db.execute("DELETE FROM atlas_slots WHERE project_id=?", (identity,))
+                db.execute("DELETE FROM atlas_registered_projects WHERE project_id=?", (identity,))
         update_state(
             "recent-projects.json",
             {"version": 1, "projects": []},
@@ -535,23 +554,31 @@ def restore(
     if strategy not in {"maintain", "update"}:
         raise ValueError("Choose Maintain Local Version or Update Local Version.")
     stage = None
-    with _owned(catalog, identity, exclude_operation) as (project, store):
+    with _owned(
+        catalog,
+        identity,
+        exclude_operation,
+        repository=repository,
+        atlas_slot=atlas_slot,
+        reserve_slot=True,
+    ) as (project, store, owner, slot):
         source_updated = bool(_saved(catalog, identity).get("source_updated"))
         if project["lifecycle"] == "active":
             raise ValueError("Only projects in Trash can be restored.")
         check = inspect_restore(catalog, identity, repository, cancelled=cancelled)
         if not check["identified"]:
             raise ValueError(check.get("error") or "Project identification failed.")
-        projects = catalog._atlas_projects()
-        with catalog._connect() as db:
-            positions = catalog._sync_atlas(db, projects)
-        slot = catalog._new_atlas_slot(positions, projects, catalog._atlas_slot(atlas_slot))
-        _state(catalog, store, "restoring")
+        with file_lock(catalog.home / "state/catalog.lock"):
+            _state(catalog, store, "restoring")
         incomplete = _meta(store).get("analysis_status") == "incomplete"
         try:
             if repository is not None and Path(repository).absolute() != store.source_root:
                 configure_repository(
-                    store.root, store.repository_mode, check["repository"], locked=True
+                    store.root,
+                    store.repository_mode,
+                    check["repository"],
+                    locked=True,
+                    operation_owner=owner,
                 )
                 store = EngineStore(store.root)
             if strategy == "update":
@@ -639,16 +666,39 @@ def restore(
                     def analyzer(project):
                         return analyze_project(project, cancelled=cancelled)
 
-                refreshed = catalog._import(project, analyzer, locked=True)
+                refreshed = catalog._import(project, analyzer, locked=True, _operation_owner=owner)
                 incomplete = bool(refreshed.get("import_error"))
                 _set_meta(store, analysis_status="incomplete" if incomplete else "current")
             _check_cancel(cancelled)
-            _state(
-                catalog, store, "trashed" if incomplete else "active", source_updated=source_updated
-            )
-            if not incomplete:
+            with file_lock(catalog.home / "state/catalog.lock"):
                 with catalog._connect() as db:
-                    db.execute("INSERT INTO atlas_slots VALUES(?,?)", (identity, slot))
+                    claim = db.execute(
+                        "SELECT project_id,slot,source,additional_source FROM project_operation_reservations WHERE owner=?",
+                        (owner,),
+                    ).fetchone()
+                    if (
+                        claim is None
+                        or claim["project_id"] != identity
+                        or claim["slot"] != slot
+                        or store.source_root
+                        not in {
+                            Path(claim["source"]),
+                            Path(claim["additional_source"] or claim["source"]),
+                        }
+                    ):
+                        raise ConflictError(
+                            "Restore ownership changed; retained data was preserved."
+                        )
+                    if not incomplete:
+                        db.execute("INSERT INTO atlas_slots VALUES(?,?)", (identity, slot))
+                _state(
+                    catalog,
+                    store,
+                    "trashed" if incomplete else "active",
+                    source_updated=source_updated,
+                )
+                with catalog._connect() as db:
+                    db.execute("DELETE FROM project_operation_reservations WHERE owner=?", (owner,))
             result = catalog.get(identity, include_trashed=incomplete)
             return {
                 "project": result,
@@ -679,6 +729,10 @@ def purge(catalog, identity, *, exclude_operation=None):
         project = rows[0]
         if project["lifecycle"] == "active":
             raise ValueError("Only projects in Trash can be permanently deleted.")
+        if catalog._source_recovery_pending(identity):
+            raise ConflictError(
+                "Retry Restore to recover the interrupted source update before permanent deletion."
+            )
         plain_path(root)
         if root.exists():
             _tree(root)
@@ -727,6 +781,7 @@ def purge(catalog, identity, *, exclude_operation=None):
                 "atlas_slots",
                 "atlas_registered_projects",
                 "project_lifecycle",
+                "project_operation_reservations",
                 "projects",
             ):
                 db.execute(f"DELETE FROM {table} WHERE project_id=?", (identity,))
