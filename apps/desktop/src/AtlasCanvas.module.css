@@ -7,9 +7,9 @@
   cursor: grab;
   user-select: none;
   isolation: isolate;
-  background: radial-gradient(ellipse at 50% 48%, #fff 0%, #fff 36%, #fafafa 100%);
+  background: radial-gradient(ellipse at 50% 48%, rgb(var(--atlas-tone-255)) 0%, rgb(var(--atlas-tone-255)) 36%, rgb(var(--atlas-tone-250)) 100%);
 }
-.viewport:focus-visible { outline: 1px solid #999; outline-offset: -6px; }
+.viewport:focus-visible { outline: 1px solid rgb(var(--atlas-tone-153)); outline-offset: -6px; }
 .dragging, .dragging * { cursor: grabbing !important; }
 .worldClip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .world { position: absolute; top: 50%; left: 50%; width: 0; height: 0; transform-origin: 0 0; will-change: transform; }
@@ -22,36 +22,32 @@
   border-radius: 14px;
   transform: translate(-50%, -118px);
   background: transparent;
-  color: #262626;
+  color: rgb(var(--atlas-tone-38));
   cursor: pointer;
-  mix-blend-mode: multiply;
+  mix-blend-mode: normal;
   pointer-events: none;
   -webkit-tap-highlight-color: transparent;
 }
 .hit { display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; pointer-events: auto; clip-path: polygon(50% 18%, 70% 20%, 80% 30%, 80% 56%, 91% 61%, 91% 68%, 50% 92%, 9% 68%, 9% 61%, 20% 56%, 20% 32%, 30% 23%); }
 .hit:hover:not(:disabled), .hit:active:not(:disabled) { background: transparent; border-color: transparent; }
-.tile img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; filter: grayscale(1); transition: transform 160ms cubic-bezier(.23,1,.32,1), filter 160ms; }
-.hit:hover:not(:disabled) + img { transform: translateY(-5px); filter: grayscale(1) drop-shadow(0 6px 5px #00000014); }
-.tile:focus-within { outline: 2px solid #262626; outline-offset: 3px; }
+.artwork { position: absolute; inset: 0; display: block; pointer-events: none; transition: transform 160ms cubic-bezier(.23,1,.32,1), filter 160ms; }
+.artwork img { display: block; width: 100%; height: 100%; object-fit: contain; filter: grayscale(1); mask-image: var(--atlas-tile-mask); mask-size: 100% 100%; mask-repeat: no-repeat; }
+.hit:hover:not(:disabled) + .artwork { transform: translateY(-5px); filter: drop-shadow(0 6px 5px #00000014); }
+.tile:focus-within { outline: 2px solid rgb(var(--atlas-tone-38)); outline-offset: 3px; }
 .hit:disabled { opacity: .46; cursor: default; }
-.hit:disabled + img { opacity: .46; }
+.hit:disabled + .artwork { opacity: .46; }
 /* Original artboards place their front floor corner at different heights. */
-.central { width: 208px; height: 138.6667px; transform: translate(-50%, -89px); }
+.central { --atlas-tile-mask: url("./assets/atlas/central-mask.svg"); width: 208px; height: 138.6667px; transform: translate(-50%, -89px); }
 .central .hit { clip-path: polygon(62% 0%, 84% 25%, 80% 68%, 86% 74%, 86% 82%, 50% 100%, 14% 82%, 14% 74%, 20% 64%, 17% 30%, 22% 18%); }
-.open { transform: translate(-50%, -108px); }
+.project { --atlas-tile-mask: url("./assets/atlas/project-mask.svg"); }
+.open { --atlas-tile-mask: url("./assets/atlas/open-mask.svg"); transform: translate(-50%, -108px); }
 .open .hit { clip-path: polygon(50% 25%, 91% 53%, 91% 63%, 50% 87%, 9% 63%, 9% 53%); }
-.selected img { transform: translateY(-7px); filter: grayscale(1) drop-shadow(0 8px 6px #00000020); }
-.readout { position: absolute; top: 20px; right: 28px; display: grid; gap: 6px; text-align: right; z-index: 1; pointer-events: none; }
-.readout span { font-size: 10px; text-transform: uppercase; letter-spacing: .13em; color: #8a8a8a; }
-.readout strong { font-size: 12px; font-variant-numeric: tabular-nums; color: #515151; font-weight: 500; }
-.viewTools { position: absolute; bottom: max(46px, var(--atlas-tools-clearance, 0px)); left: 28px; display: grid; justify-items: start; gap: 8px; pointer-events: none; z-index: 2; }
-.legend { display: grid; gap: 3px; }
-.legend p { margin: 0; color: #777; font-size: 10px; line-height: 1.5; letter-spacing: .01em; }
-.controls { display: flex; align-items: center; gap: 2px; padding: 4px; background: #ffffffeb; border: 1px solid #e5e5e5; border-radius: 12px; box-shadow: 0 3px 14px #00000005; cursor: default; pointer-events: auto; }
-.controls button { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #444; font-size: 18px; }
-.controls button:hover:not(:disabled) { background: #f0f0f0; }
+.selected .artwork { transform: translateY(-7px); filter: drop-shadow(0 8px 6px #00000020); }
+.viewTools { position: absolute; bottom: var(--atlas-tools-clearance, 46px); right: 28px; display: grid; justify-items: end; gap: 8px; pointer-events: none; z-index: 2; }
+.controls { display: flex; align-items: center; gap: 2px; padding: 4px; background: rgb(var(--atlas-tone-255) / 0.921568627); border: 1px solid rgb(var(--atlas-tone-229)); border-radius: 12px; box-shadow: 0 3px 14px rgb(var(--atlas-tone-0) / 0.019607843); cursor: default; pointer-events: auto; }
+.controls button { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: rgb(var(--atlas-tone-68)); font-size: 18px; }
+.controls button:hover:not(:disabled) { background: rgb(var(--atlas-tone-240)); }
 .controls button:disabled { opacity: .3; }
-.controls output { min-width: 42px; text-align: center; color: #666; font-size: 10px; font-variant-numeric: tabular-nums; }
-@media (max-width: 680px) { .readout { top: 12px; right: 16px; } .viewTools { left: 16px; bottom: max(38px, var(--atlas-tools-clearance, 0px)); } }
-@media (max-width: 620px) and (max-height: 520px) { .viewTools { gap: 4px; } .legend { gap: 0; } .legend p { line-height: 1.1; } }
-@media (prefers-reduced-motion: reduce) { .tile img { transition: none; } .hit:hover:not(:disabled) + img, .selected img { transform: none; } }
+.controls output { min-width: 42px; text-align: center; color: rgb(var(--atlas-tone-102)); font-size: 10px; font-variant-numeric: tabular-nums; }
+@media (max-width: 680px) { .viewTools { right: 16px; bottom: var(--atlas-tools-clearance, 38px); } }
+@media (prefers-reduced-motion: reduce) { .artwork { transition: none; } .hit:hover:not(:disabled) + .artwork, .selected .artwork { transform: none; } }

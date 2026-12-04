@@ -4,7 +4,7 @@ import type { ProjectRef } from "./bridge";
 export const ATLAS_CAPACITY = 48;
 export const ATLAS_MAX_LEVEL = 4;
 export interface AtlasProject extends ProjectRef { available: boolean; atlas_slot: number | null; description_truncated?: boolean }
-export interface AtlasSnapshot { projects: AtlasProject[]; base: string; capacity: number }
+export interface AtlasSnapshot { projects: AtlasProject[]; reserved_slots?: number[]; base: string; capacity: number }
 export interface AtlasCell { slot: number; column: number; row: number; level: number }
 
 // Clockwise rings in grid space; their projected positions are independent of recency.
@@ -19,8 +19,8 @@ export const ATLAS_CELLS: AtlasCell[] = Array.from({ length: 3 }, (_, index) => 
   return coordinates.map(([column, row], position) => ({ slot: offset + position, column, row, level: radius + 1 }));
 }).flat();
 
-export function unlockedLevel(projects: readonly AtlasProject[]) {
-  const occupied = new Set(projects.map(project => project.atlas_slot).filter(slot => slot !== null));
+export function unlockedLevel(projects: readonly AtlasProject[], reservedSlots: readonly number[] = []) {
+  const occupied = new Set([...projects.map(project => project.atlas_slot).filter(slot => slot !== null), ...reservedSlots]);
   for (let level = 2; level < ATLAS_MAX_LEVEL; level++) {
     if (ATLAS_CELLS.some(cell => cell.level === level && !occupied.has(cell.slot))) return level;
   }

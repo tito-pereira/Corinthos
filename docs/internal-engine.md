@@ -65,6 +65,8 @@ corinthos engine context --root PROJECT --stage implement-feature --task TASK_ID
 
 Give the resulting request context to the chosen assistant along with the selected skill. Read the loaded instructions and source references. Relevant stages load pinned Ponytail main guidance, load its full review guidance for review, and execute scoped Graphify actions before returning context. Ponytail's entrypoint is instruction activation rather than a terminal executable; Graphify commands are actual child processes. Failed required actions are explicit.
 
+A bound Graphify query receipt with `status: no-matches` and exit4 records a completed search with zero hits. It does not by itself block the phase or prove the graph is empty. Supplied context includes a labelled bounded structural overview when retrieval misses; use it and targeted source evidence rather than inventing matched results. Real command failures, wrong/stale bindings and legitimate missing prerequisites remain blocking. The original query receipt/output is retained unchanged.
+
 The context includes a `request_id`. Save the assistant's response as UTF-8 JSON:
 
 ```json

@@ -6,6 +6,8 @@ implementation: not-started
 
 # Queued: Graphify language support and import diagnostics
 
+Historical scope: SQL packaging/preflight was delivered on2026-12-03 through PR24. The subsequently diagnosed no-hit query/agent-instruction correction is queued separately in [Import query outcomes](2026-12-03-queued-import-query-outcomes.md), with no implementation started for that follow-up.
+
 ## Scope and authority
 
 The owner requested these recommendations be added to the next implementation batch on 2026-12-02, explicitly without starting them. This is a backlog outline, not an instruction to execute. The trigger was a SQL project import whose extraction skipped twelve SQL files because tree_sitter_sql was missing and then failed with an empty graph.

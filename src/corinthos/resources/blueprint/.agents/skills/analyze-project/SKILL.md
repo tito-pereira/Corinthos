@@ -9,7 +9,7 @@ Model Potency: High
 ## Required Actions
 
 1. Run `corinthos engine context --root PROJECT --stage analyze-project` for the explicitly bound managed project.
-2. Require successful `ponytail.load`, `graph.ensure` and `graph.query` receipts. Read the actual loaded guidance and source-linked graph context. If Python already supplied bound context, validate those receipts instead of creating duplicate requests.
+2. Require valid, request-bound `ponytail.load`, `graph.ensure` and `graph.query` receipts. Read the actual loaded guidance and source-linked graph context. If Python already supplied bound context, validate those receipts instead of creating duplicate requests. A verified `graph.query` status `no-matches` with exit code `4` is a completed search with zero hits, not a failed action. Use the supplied structural overview and targeted source reads; do not return `blocked` solely because the query has no matches.
 3. Check project/repository/worktree identity, source generation and freshness. Report missing/stale/failed actions; do not claim successful tool use from slash syntax or another run's receipt.
 
 ## Workflow

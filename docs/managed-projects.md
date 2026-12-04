@@ -26,6 +26,8 @@ Corinthos data/
 
 The catalog owns project IDs, lifecycle state and managed-folder locations. Per-project application SQLite owns the authoritative repository path, source mode, GitHub verification, ideas, groups, decisions, tasks, attempts, reports and telemetry. LangGraph checkpoints are separate. Connected source repositories stay at their selected external paths. No Repo owns real Git source under `agents/Repo Simulation/`; importing with `--mode no_repo` copies ordinary source there without changing the original. Additional artifacts and proposed context updates belong under `agents/`, never new context filenames.
 
+The same global catalog stores owner-bound project-operation source and slot reservations. Short catalog sections admit and publish work; slow Git operations and analysis retain per-project/source ownership outside that shared lock. Atlas revisions include reserved slots. Lock ownership identifies live work without a timeout; interrupted source recovery keeps its source blocked while releasing the slot for unrelated projects. An incomplete checkout cleanup retains the updated source and authored context in Trash for Restore retry.
+
 ## Provisioning and import
 
 ```text
@@ -49,6 +51,8 @@ Explicit migration backs up the older application/checkpoint databases into the 
 ## Technical analysis
 
 `analyze-project` is the internal High-potency analysis skill. Graphify reuses a valid source generation or rebuilds stale/missing code structure; targeted source reads can supplement graph evidence. The report records project/repository identity, source revision and content fingerprint, graph generation, relevant input fingerprint, timestamp and requested/reported model where available. ANALYSIS.md is the current readable view, with reusable history in application SQLite. Technical output does not establish undocumented business intent or prove tests passed.
+
+A generic query can find no matching nodes in a valid nonempty graph. That verified no-hit receipt remains a completed query, with bounded structural context supplied separately from matched-query output. Shared agent instructions accept that outcome without forcing a blocked response. Actual extraction/query errors, stale identity and genuine analysis blockers still retain an incomplete import for Retry.
 
 When Graphify's pinned classifier finds no supported code, import records a verified no-code inventory rather than claiming successful code extraction. Initial planning can use the owner's context; adding code triggers real extraction. Analysis activity is kept separate from Codemaster execution history.
 

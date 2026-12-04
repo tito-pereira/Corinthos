@@ -37,7 +37,7 @@ export interface GuiOperation {
   operation_id: string; kind: "create" | "import" | "conversation" | "execute" | "action" | "provider" | "lifecycle" | "repository" | "integration";
   status: "STARTING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "INTERRUPTED";
   phase: string; project: ProjectRef | null; run: RunRef | null;
-  message?: string; error?: string; cancel_requested?: boolean;
+  message?: string; error?: string; cancel_requested?: boolean; progress_percent?: number;
   result?: { message?: string; applied_count?: number; integrated_paths?: string[]; discarded?: string; cancelled?: string; login_url?: string; user_code?: string; provider?: string; action?: string; project_id?: string; source_updated?: boolean; analysis_incomplete?: boolean; retained_project?: ProjectRef; inspection?: RestoreInspection; repository?: RepositorySnapshot; integration?: {status: string; groups: IntegrationCandidate[]} };
 }
 export interface ChatMessage { role: "user" | "assistant"; text: string; status?: string; error?: string; operation_id?: string; run_id?: string; truncated?: boolean }
@@ -125,7 +125,7 @@ async function atlas(): Promise<AtlasSnapshot> {
       if (page.changed || page.revision !== revision) { changed = true; break; }
       for (const project of page.projects) projects.set(project.project_id, project);
     }
-    if (!changed) return {projects:[...projects.values()],base:page.base,capacity:page.capacity};
+    if (!changed) return {projects:[...projects.values()],base:page.base,capacity:page.capacity,...(page.reserved_slots ? {reserved_slots:page.reserved_slots} : {})};
   }
   throw new Error("Project list changed while loading. Try again.");
 }

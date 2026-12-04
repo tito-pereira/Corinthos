@@ -395,6 +395,8 @@ class GraphService:
         with file_lock(self.directory / ("query-" + snapshot["generation"] + ".lock")):
             before = _digest(path)
             text, receipt = self._run([*arguments, "--graph", str(path)], path.parent)
+            if receipt["status"] == "no-matches":
+                text += "\n\n" + self._overview(self._graph(path))
             if before != _digest(path):
                 raise ToolingError("Graph data changed during a retrieval command.")
             if self._fingerprint()[0] != snapshot["fingerprint"]:
@@ -410,6 +412,35 @@ class GraphService:
             "receipt": receipt,
             "snapshot": snapshot,
         }
+
+    @staticmethod
+    def _overview(graph):
+        sources = {}
+        for node in graph["nodes"]:
+            if not isinstance(node, dict):
+                continue
+            source, label = node.get("source_file"), node.get("label") or node.get("id")
+            if isinstance(source, str) and source and isinstance(label, str):
+                sources.setdefault(source, set()).add(label)
+        rows = [
+            "Structural overview (source-derived data, not query matches):",
+            f"{len(graph['nodes'])} nodes, "
+            f"{len(graph.get('links', graph.get('edges', [])))} relationships, "
+            f"{len(sources)} source files.",
+            "File sample: at most 20 files and 4 symbols per file. Use targeted source reads "
+            "for details not included here.",
+        ]
+        for source, labels in sorted(sources.items())[:20]:
+            rows.append(
+                json.dumps(
+                    {
+                        "source_file": source[:512],
+                        "symbols": [label[:160] for label in sorted(labels)[:4]],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        return "\n".join(rows)
 
     @staticmethod
     def _text(value):

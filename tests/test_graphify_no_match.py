@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -12,8 +13,12 @@ def test_real_query_no_matches_retains_executed_receipt(tmp_path):
     source.mkdir()
     (source / "model.py").write_text("def original_symbol():\n    return 1\n", encoding="utf-8")
     service = GraphService("project", source, tmp_path / "graphs")
-    result = service.query("unrelatedplanninggoalwithnomatch")
-    assert result["text"].strip() == "No matching nodes found."
+    result = service.query("unrelatedplanninggoalwithnomatch", budget=32)
+    assert result["text"].startswith("No matching nodes found.")
+    assert "Structural overview" in result["text"]
+    assert "model.py" in result["text"] and "original_symbol" in result["text"]
+    assert len(result["text"]) <= 32 * 16
+    assert Path(result["receipt"]["stdout_path"]).read_text().strip() == "No matching nodes found."
     assert result["receipt"]["kind"] == "command-executed"
     assert result["receipt"]["status"] == "no-matches"
     assert result["receipt"]["exit_code"] == 4

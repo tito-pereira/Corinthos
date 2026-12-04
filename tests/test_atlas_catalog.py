@@ -222,7 +222,12 @@ def test_gui_atlas_pages_large_metadata_without_hiding_projects(catalog, monkeyp
     monkeypatch.setattr(
         ProjectCatalog,
         "atlas",
-        lambda _: {"projects": projects, "base": str(catalog.directory), "capacity": 48},
+        lambda _: {
+            "projects": projects,
+            "base": str(catalog.directory),
+            "capacity": 48,
+            "reserved_slots": [],
+        },
     )
     monkeypatch.setattr(gui, "project_ref", lambda root: by_root[root])
     cursor, revision, seen, pages = 0, None, [], 0
@@ -289,7 +294,12 @@ def test_changed_catalog_rejects_stale_page_offsets(catalog, monkeypatch):
     monkeypatch.setattr(
         ProjectCatalog,
         "atlas",
-        lambda _: {"projects": projects.copy(), "base": str(catalog.directory), "capacity": 48},
+        lambda _: {
+            "projects": projects.copy(),
+            "base": str(catalog.directory),
+            "capacity": 48,
+            "reserved_slots": [],
+        },
     )
     monkeypatch.setattr(gui, "project_ref", lambda root: by_root[root])
     first = gui.atlas()

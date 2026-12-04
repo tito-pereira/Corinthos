@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from corinthos.errors import CorinthosError
+from corinthos.errors import ConflictError, CorinthosError
 from corinthos.filesystem import atomic_json, file_lock, plain_path, read_json
 
 MODES = {"repo_owner", "repo_collaborator", "no_repo"}
@@ -232,13 +232,30 @@ def provision_local_source(root, *, locked=False):
         return source
 
 
-def configure_repository(root, mode, repository=None, *, locked=False):
+def configure_repository(
+    root, mode, repository=None, *, locked=False, catalog_locked=False, operation_owner=None
+):
     if mode not in MODES:
         raise ValueError("Supply a supported repository mode.")
     store = _store(root)
     if not store.managed:
         raise ValueError("Repository modes require a managed project.")
-    with _lock(store, locked):
+    from corinthos.projects import ProjectCatalog
+
+    marker = read_json(store.base / "project.json")
+    catalog = ProjectCatalog(marker["catalog_home"])
+    with (
+        nullcontext() if catalog_locked else file_lock(catalog.home / "state/catalog.lock"),
+        _lock(store, locked),
+    ):
+        with catalog._connect() as db:
+            catalog._reconcile_reservations(db)
+            claim = db.execute(
+                "SELECT owner FROM project_operation_reservations WHERE project_id=?",
+                (store.project_id,),
+            ).fetchone()
+        if claim and claim["owner"] != operation_owner:
+            raise ConflictError("This project already has an active project operation.")
         if mode == "no_repo":
             if repository is not None and Path(repository).absolute() != store.root / LOCAL_SOURCE:
                 raise ValueError("No Repo uses only its owned managed local source.")
@@ -263,6 +280,7 @@ def configure_repository(root, mode, repository=None, *, locked=False):
                 raise ValueError(
                     "Select an existing external repository outside managed Corinthos data."
                 )
+            catalog._source_available(target, operation_owner)
             _binding(store, mode, "external", target)
         return repository_snapshot(root)
 

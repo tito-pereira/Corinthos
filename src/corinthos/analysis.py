@@ -57,8 +57,15 @@ def _inputs(root):
 
 
 def analyze_project(
-    project, provider=None, *, cancelled=lambda: False, native_context=None, provider_binding=None
+    project,
+    provider=None,
+    *,
+    cancelled=lambda: False,
+    native_context=None,
+    provider_binding=None,
+    progress=None,
 ):
+    progress = progress or (lambda phase, percentage: None)
     root = Path(project["root"])
     store = EngineStore(root)
     restoring = project.get("_restoring_analysis") is True
@@ -68,8 +75,10 @@ def analyze_project(
     options = {"restoring_analysis": True} if restoring else {}
     with CoreEngine(root, **options) as engine:
         engine._external_cancelled = cancelled
+        progress("Preparing project graph", 20)
         service = engine._graph(store.source_root)
         snapshot = service.ensure()
+        progress("Project graph ready", 30)
         inputs = _inputs(root)
         with store.connect() as db:
             db.execute(
@@ -83,6 +92,7 @@ def analyze_project(
                 (snapshot["fingerprint"], inputs, provider or "static"),
             ).fetchone()
         if previous:
+            progress("Reusing verified analysis", 85)
             return {
                 "documents": json.loads(previous[0]),
                 "metadata": {**json.loads(previous[1]), "reused": True},
@@ -98,6 +108,7 @@ def analyze_project(
         finally:
             store.finish_run(context.run_id, "prepared")
         graph = request["graph"]
+        progress("Analysis context ready", 45)
         metadata = {
             "project_id": store.project_id,
             "repository": str(store.source_root),
@@ -113,6 +124,7 @@ def analyze_project(
             "reused": False,
         }
         if provider:
+            progress("Analyzing project", 60)
             if native_context is not None:
                 from corinthos.native_provider import NativeProvider
 
@@ -130,6 +142,7 @@ def analyze_project(
             if isinstance(model, str) and len(model) <= 256:
                 metadata["actual_model"] = model
         else:
+            progress("Preparing structural analysis", 60)
             structural_status = (
                 "Graphify's file classifier found no supported code. No code graph was extracted. "
                 if snapshot.get("no_code")
@@ -142,6 +155,7 @@ def analyze_project(
                 "business intent comes from the owner's PROJECT.md description.\n\n" + graph["text"]
             )
             engine.result(request["request_id"], {"status": "success", "report": report})
+        progress("Checking analysis freshness", 80)
         if service.ensure()["fingerprint"] != snapshot["fingerprint"] or _inputs(root) != inputs:
             raise ValueError("Analysis inputs changed; retry the retained import.")
         provenance = "\n".join(f"- {key}: {value}" for key, value in metadata.items())
@@ -177,4 +191,5 @@ def analyze_project(
                     json.dumps(metadata),
                 ),
             )
+        progress("Analysis prepared", 85)
         return {"documents": documents, "metadata": metadata}

@@ -5,13 +5,14 @@ import hashlib
 import json
 import os
 import sqlite3
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import UUID
 
 from corinthos.engine.execution_context import new_id
 from corinthos.engine.store import EngineStore, now
+from corinthos.errors import ConflictError, IntegrityError
 from corinthos.filesystem import atomic_json, file_lock, plain_path, read_json
 from corinthos.user_state import read_state, state_root
 
@@ -186,6 +187,9 @@ class ProjectCatalog:
                 "CREATE TABLE IF NOT EXISTS project_lifecycle("
                 "project_id TEXT PRIMARY KEY,state TEXT NOT NULL DEFAULT 'active',"
                 "trashed_at TEXT,previous_status TEXT,clues TEXT,source_updated INTEGER DEFAULT 0);"
+                "CREATE TABLE IF NOT EXISTS project_operation_reservations("
+                "owner TEXT PRIMARY KEY,project_id TEXT NOT NULL UNIQUE,source TEXT NOT NULL,"
+                "slot INTEGER UNIQUE CHECK(slot>=0 AND slot<48),additional_source TEXT);"
             )
 
     @contextmanager
@@ -325,7 +329,147 @@ class ProjectCatalog:
             )
         return projects
 
+    def _source_recovery_pending(self, project_id):
+        base = self._root(project_id) / "agents/state"
+        for filename, complete in (
+            ("source-replacement.json", {"complete", "rolled_back"}),
+            ("source-update.json", {"complete", "aborted"}),
+        ):
+            try:
+                value = read_json(base / filename, default=...)
+            except (OSError, IntegrityError):
+                return True
+            if value is not ... and (
+                not isinstance(value, dict) or value.get("status") not in complete
+            ):
+                return True
+        return False
+
+    def _reconcile_reservations(self, db):
+        for row in db.execute("SELECT * FROM project_operation_reservations").fetchall():
+            try:
+                with file_lock(
+                    self.home / "state/project-operations" / f"{_id(row['owner'])}.lock",
+                    blocking=False,
+                ):
+                    if self._source_recovery_pending(row["project_id"]):
+                        # Recovery retains source ownership until a lifecycle retry owns its locks.
+                        db.execute(
+                            "UPDATE project_operation_reservations SET slot=NULL WHERE owner=?",
+                            (row["owner"],),
+                        )
+                    else:
+                        db.execute(
+                            "DELETE FROM project_operation_reservations WHERE owner=?",
+                            (row["owner"],),
+                        )
+                    db.execute(
+                        "UPDATE project_lifecycle SET state='trashed' WHERE project_id=? AND state='restoring'",
+                        (row["project_id"],),
+                    )
+            except ConflictError:
+                continue
+
+    @staticmethod
+    def _overlapping_sources(left, right):
+        left, right = Path(os.path.normcase(left)), Path(os.path.normcase(right))
+        return left == right or left in right.parents or right in left.parents
+
+    def _source_available(self, source, owner=None):
+        with self._connect() as db:
+            self._reconcile_reservations(db)
+            for row in db.execute(
+                "SELECT owner,source,additional_source FROM project_operation_reservations"
+            ):
+                if row["owner"] != owner and any(
+                    bound and self._overlapping_sources(str(source), bound)
+                    for bound in (row["source"], row["additional_source"])
+                ):
+                    raise ConflictError(
+                        "Another project operation owns this source tree; wait for it to finish."
+                    )
+
+    @contextmanager
+    def _operation(
+        self,
+        project_id,
+        source,
+        *,
+        atlas_slot=None,
+        reserve_slot=False,
+        additional_source=None,
+        recover=False,
+    ):
+        owner = new_id()
+        source = str(validate_source(source, self.home))
+        additional_source = (
+            str(validate_source(additional_source, self.home))
+            if additional_source is not None
+            else None
+        )
+        with file_lock(self.home / "state/project-operations" / f"{owner}.lock", blocking=False):
+            with file_lock(self.home / "state/catalog.lock"):
+                with self._connect() as db:
+                    self._reconcile_reservations(db)
+                    previous = db.execute(
+                        "SELECT owner FROM project_operation_reservations WHERE project_id=?",
+                        (project_id,),
+                    ).fetchone()
+                previous_owner = previous["owner"] if previous else None
+                if previous_owner and not recover:
+                    raise ConflictError("This project already has an active project operation.")
+                with ExitStack() as previous_lock:
+                    if previous_owner:
+                        previous_lock.enter_context(
+                            file_lock(
+                                self.home
+                                / "state/project-operations"
+                                / f"{_id(previous_owner)}.lock",
+                                blocking=False,
+                            )
+                        )
+                    self._source_available(source, previous_owner)
+                    if additional_source:
+                        self._source_available(additional_source, previous_owner)
+                    projects = self._atlas_projects() if reserve_slot else None
+                    with self._connect() as db:
+                        if previous_owner:
+                            db.execute(
+                                "DELETE FROM project_operation_reservations WHERE owner=? AND project_id=?",
+                                (previous_owner, project_id),
+                            )
+                        slot = None
+                        if reserve_slot:
+                            positions = self._sync_atlas(db, projects)
+                            reserved = [
+                                row[0]
+                                for row in db.execute(
+                                    "SELECT slot FROM project_operation_reservations WHERE slot IS NOT NULL"
+                                )
+                            ]
+                            slot = self._new_atlas_slot(
+                                positions, projects, self._atlas_slot(atlas_slot), reserved
+                            )
+                        db.execute(
+                            "INSERT INTO project_operation_reservations VALUES(?,?,?,?,?)",
+                            (owner, project_id, source, slot, additional_source),
+                        )
+            try:
+                yield owner, slot
+            finally:
+                with file_lock(self.home / "state/catalog.lock"), self._connect() as db:
+                    if self._source_recovery_pending(project_id):
+                        db.execute(
+                            "UPDATE project_operation_reservations SET slot=NULL WHERE owner=?",
+                            (owner,),
+                        )
+                    else:
+                        db.execute(
+                            "DELETE FROM project_operation_reservations WHERE owner=?", (owner,)
+                        )
+
     def _sync_atlas(self, db, projects):
+        self._reconcile_reservations(db)
         known = {project["project_id"] for project in projects}
         positions = {}
         for row in db.execute("SELECT project_id,slot FROM atlas_slots"):
@@ -333,7 +477,17 @@ class ProjectCatalog:
                 positions[row["project_id"]] = row["slot"]
             else:
                 db.execute("DELETE FROM atlas_slots WHERE project_id=?", (row["project_id"],))
-        free = iter(slot for slot in range(ATLAS_CAPACITY) if slot not in positions.values())
+        reserved = {
+            row[0]
+            for row in db.execute(
+                "SELECT slot FROM project_operation_reservations WHERE slot IS NOT NULL"
+            )
+        }
+        free = iter(
+            slot
+            for slot in range(ATLAS_CAPACITY)
+            if slot not in positions.values() and slot not in reserved
+        )
         for project in projects:
             identity = project["project_id"]
             if identity not in positions:
@@ -348,6 +502,12 @@ class ProjectCatalog:
             projects = self._atlas_projects()
             with self._connect() as db:
                 positions = self._sync_atlas(db, projects)
+                reserved = sorted(
+                    row[0]
+                    for row in db.execute(
+                        "SELECT slot FROM project_operation_reservations WHERE slot IS NOT NULL"
+                    )
+                )
         return {
             "projects": [
                 {
@@ -366,6 +526,7 @@ class ProjectCatalog:
             ],
             "base": str(self.directory),
             "capacity": ATLAS_CAPACITY,
+            "reserved_slots": reserved,
         }
 
     @staticmethod
@@ -374,10 +535,10 @@ class ProjectCatalog:
             raise ValueError("Select an Atlas slot from 0 to 47.")
         return slot
 
-    def _new_atlas_slot(self, positions, projects, requested):
-        if len(projects) >= ATLAS_CAPACITY:
+    def _new_atlas_slot(self, positions, projects, requested, reserved=()):
+        if len(projects) + len(reserved) >= ATLAS_CAPACITY:
             raise ValueError("Atlas has reached its limit of 48 projects.")
-        occupied = set(positions.values())
+        occupied = set(positions.values()) | set(reserved)
         limit = next(
             limit for limit in (8, 24, 48) if any(slot not in occupied for slot in range(limit))
         )
@@ -452,12 +613,15 @@ class ProjectCatalog:
         *,
         atlas_slot=None,
         repository_mode=None,
+        _operation_owner=None,
     ):
         _text(name, "project name", 255, empty=False)
         _text(description, "project description")
         atlas_slot = self._atlas_slot(atlas_slot)
         repository = self._repository(repository) if repository is not None else None
         with file_lock(self.home / "state/catalog.lock"):
+            if repository:
+                self._source_available(repository, _operation_owner)
             existing = [
                 row
                 for row in self._rows()
@@ -481,8 +645,14 @@ class ProjectCatalog:
             projects = self._atlas_projects()
             with self._connect() as db:
                 positions = self._sync_atlas(db, projects)
+                reserved = [
+                    row[0]
+                    for row in db.execute(
+                        "SELECT slot FROM project_operation_reservations WHERE slot IS NOT NULL"
+                    )
+                ]
             if not existing:
-                atlas_slot = self._new_atlas_slot(positions, projects, atlas_slot)
+                atlas_slot = self._new_atlas_slot(positions, projects, atlas_slot, reserved)
             identity = (
                 existing[0]["project_id"]
                 if existing
@@ -491,29 +661,51 @@ class ProjectCatalog:
             root = self._root(identity)
             if not existing and root.exists():
                 raise ValueError("An unregistered destination already exists and was preserved.")
-            store = self._ensure(root, identity, name, description)
-            current = _metadata(store)
-            if (
-                repository
-                and current.get("repository")
-                and os.path.normcase(current["repository"]) != os.path.normcase(repository)
-            ):
-                raise ValueError("Project already has another repository; use explicit relink.")
-            if repository:
-                _set_metadata(store, repository=repository)
-            from corinthos.repositories import configure_repository
-
-            mode = repository_mode or ("repo_collaborator" if repository else None)
-            if not existing or repository_mode is not None:
-                configure_repository(root, mode or "no_repo", repository=repository)
-                store = EngineStore(root)
             with self._connect() as db:
-                db.execute(
-                    "INSERT OR IGNORE INTO projects VALUES(?,?,?,?)",
-                    (identity, str(root), name, now()),
-                )
-                if not existing:
-                    db.execute("INSERT INTO atlas_slots VALUES(?,?)", (identity, atlas_slot))
+                claim = db.execute(
+                    "SELECT owner FROM project_operation_reservations WHERE project_id=?",
+                    (identity,),
+                ).fetchone()
+                if claim and claim["owner"] != _operation_owner:
+                    raise ConflictError("This project already has an active project operation.")
+            with ExitStack() as ownership:
+                if existing:
+                    ownership.enter_context(
+                        file_lock(root / "agents/state/project.lock", blocking=False)
+                    )
+                    ownership.enter_context(
+                        file_lock(root / "agents/state/run.lock", blocking=False)
+                    )
+                store = self._ensure(root, identity, name, description)
+                current = _metadata(store)
+                if (
+                    repository
+                    and current.get("repository")
+                    and os.path.normcase(current["repository"]) != os.path.normcase(repository)
+                ):
+                    raise ValueError("Project already has another repository; use explicit relink.")
+                if repository:
+                    _set_metadata(store, repository=repository)
+                from corinthos.repositories import configure_repository
+
+                mode = repository_mode or ("repo_collaborator" if repository else None)
+                if not existing or repository_mode is not None:
+                    configure_repository(
+                        root,
+                        mode or "no_repo",
+                        repository=repository,
+                        catalog_locked=True,
+                        operation_owner=_operation_owner,
+                        locked=bool(existing),
+                    )
+                    store = EngineStore(root)
+                with self._connect() as db:
+                    db.execute(
+                        "INSERT OR IGNORE INTO projects VALUES(?,?,?,?)",
+                        (identity, str(root), name, now()),
+                    )
+                    if not existing:
+                        db.execute("INSERT INTO atlas_slots VALUES(?,?)", (identity, atlas_slot))
         return self.get(identity)
 
     def register_repository(self, root, repository):
@@ -523,7 +715,11 @@ class ProjectCatalog:
             raise ValueError("Repository registration has another project root.")
         repository = self._repository(repository)
         store = EngineStore(root)
-        with file_lock(store.base / "run.lock", blocking=False):
+        with (
+            file_lock(self.home / "state/catalog.lock"),
+            file_lock(store.base / "run.lock", blocking=False),
+        ):
+            self._source_available(repository)
             from corinthos.repositories import configure_repository
 
             configure_repository(
@@ -533,6 +729,7 @@ class ProjectCatalog:
                 else "repo_collaborator",
                 repository,
                 locked=True,
+                catalog_locked=True,
             )
             previous = str(store.repository) if store.repository else ""
             with store.connect() as db:
@@ -571,6 +768,7 @@ class ProjectCatalog:
         *,
         atlas_slot=None,
         repository_mode=None,
+        progress=None,
     ):
         """Import without source writes; analyzer runs while Python owns run.lock."""
         repository = self._repository(repository)
@@ -583,31 +781,45 @@ class ProjectCatalog:
             raise ValueError(
                 "This repository belongs to a project in Trash; restore it explicitly."
             )
-        newly_created = project is None
-        if project is None:
-            reserved_id = new_id()
-            project = self.create(
-                name or Path(repository).name,
-                description,
-                None if repository_mode == "no_repo" else repository,
-                project_id=reserved_id,
-                atlas_slot=atlas_slot,
-                repository_mode=repository_mode,
+        reserved_id = project["project_id"] if project else new_id()
+        with self._operation(reserved_id, repository) as (owner, _):
+            newly_created = project is None
+            if project is None:
+                project = self.create(
+                    name or Path(repository).name,
+                    description,
+                    None if repository_mode == "no_repo" else repository,
+                    project_id=reserved_id,
+                    atlas_slot=atlas_slot,
+                    repository_mode=repository_mode,
+                    _operation_owner=owner,
+                )
+                newly_created = project["project_id"] == reserved_id
+                if project["project_id"] != reserved_id:
+                    with file_lock(self.home / "state/catalog.lock"), self._connect() as db:
+                        db.execute(
+                            "UPDATE project_operation_reservations SET project_id=? WHERE owner=?",
+                            (project["project_id"], owner),
+                        )
+                if repository_mode == "no_repo":
+                    from corinthos.lifecycle import seed_local_source
+
+                    seed_local_source(project, Path(repository))
+            return self._import(
+                project,
+                analyzer,
+                newly_created=newly_created,
+                progress=progress,
+                _operation_owner=owner,
             )
-            newly_created = project["project_id"] == reserved_id
-            if repository_mode == "no_repo":
-                from corinthos.lifecycle import seed_local_source
 
-                seed_local_source(project, Path(repository))
-        return self._import(project, analyzer, newly_created=newly_created)
-
-    def retry_import(self, project_id, analyzer=None):
+    def retry_import(self, project_id, analyzer=None, *, progress=None):
         project = self.get(project_id)
         if not project["repository"]:
             raise ValueError("Relink the missing repository before retrying import.")
         if project.get("source_kind") != "managed-local":
             self._repository(project["repository"])
-        return self._import(project, analyzer)
+        return self._import(project, analyzer, progress=progress)
 
     def trashed(self):
         return [row for row in self.list(include_trashed=True) if row.get("lifecycle") != "active"]
@@ -653,9 +865,22 @@ class ProjectCatalog:
 
         return purge(self, project_id, exclude_operation=exclude_operation)
 
-    def _import(self, project, analyzer, *, newly_created=False, locked=False):
+    def _import(
+        self,
+        project,
+        analyzer,
+        *,
+        newly_created=False,
+        locked=False,
+        progress=None,
+        _operation_owner=None,
+    ):
+        progress = progress or (lambda phase, percentage: None)
         store = EngineStore(project["root"])
         with (
+            nullcontext()
+            if _operation_owner
+            else self._operation(store.project_id, store.source_root),
             nullcontext() if locked else file_lock(store.base / "project.lock", blocking=False),
             nullcontext() if locked else file_lock(store.base / "run.lock", blocking=False),
         ):
@@ -679,6 +904,7 @@ class ProjectCatalog:
                     }.items(),
                 )
             try:
+                progress("Preparing project analysis", 20)
                 if analyzer is None:
                     raise ValueError(
                         "Project analysis is required; retry when an analyzer is available."
@@ -688,6 +914,7 @@ class ProjectCatalog:
                     supplied["_restoring_analysis"] = True
                 result = analyzer(supplied)
                 documents, metadata = self._documents(result)
+                progress("Publishing", 90)
                 _set_metadata(store, import_stage="publication")
                 proposals = self._publish(store, job, documents)
                 with store.connect() as db:
@@ -699,6 +926,7 @@ class ProjectCatalog:
                 _set_metadata(
                     store, status="ready", import_stage="complete", import_error="", import_new="0"
                 )
+                progress("Project ready", 95)
             except Exception as error:
                 message = str(error)[:2048] or type(error).__name__
                 status = "ready" if previous.get("status") == "ready" else "failed"
@@ -842,7 +1070,11 @@ class ProjectCatalog:
     def discard_import(self, project_id):
         project = self.get(project_id)
         store = EngineStore(project["root"])
-        with file_lock(store.base / "project.lock", blocking=False):
+        with (
+            self._operation(store.project_id, store.source_root) as (owner, _),
+            file_lock(store.base / "project.lock", blocking=False),
+        ):
+            project = self.get(project_id)
             metadata = _metadata(store)
             if project["status"] != "failed" or metadata.get("import_new") != "1":
                 raise ValueError("Only a newly created incomplete import may be discarded.")
@@ -911,8 +1143,10 @@ class ProjectCatalog:
                     continue
                 if path.is_file() and _hash(path) == digest:
                     path.unlink()
-            with self._connect() as db:
+            with file_lock(self.home / "state/catalog.lock"), self._connect() as db:
                 db.execute("DELETE FROM projects WHERE project_id=?", (project_id,))
+                db.execute("DELETE FROM atlas_slots WHERE project_id=?", (project_id,))
+                db.execute("DELETE FROM project_operation_reservations WHERE owner=?", (owner,))
         if not data_added:
             for filename in (
                 "application.sqlite3",

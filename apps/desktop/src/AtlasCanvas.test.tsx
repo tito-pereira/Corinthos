@@ -26,6 +26,25 @@ function pointer(target: Element, type: string, x: number, y: number) {
 }
 
 describe("Atlas grid and interaction", () => {
+  it("keeps canvas instructions accessible without duplicate Workspace or visible guidance", async () => {
+    await render();
+    expect(host.textContent).not.toContain("Your workspace");
+    expect(host.textContent).not.toContain("Drag to explore");
+    const region = host.querySelector("[data-atlas-viewport]")!;
+    const instructions = host.querySelector(`#${region.getAttribute("aria-describedby")}`)!;
+    expect(instructions.classList.contains("visually-hidden")).toBe(true);
+    expect(instructions.textContent).toContain("Arrow keys");
+  });
+  it("keeps reserved slots unavailable while other project slots remain selectable", async () => {
+    await act(async () => root.render(<AtlasCanvas projects={[]} reservedSlots={[0]} selectedProjectId={null} disabled={false} {...callbacks} />));
+    expect(button("Reserved slot 1").disabled).toBe(true);
+    expect(button("Reserved slot 1").getAttribute("aria-description")).toBe("Project operation in progress");
+    expect(host.querySelectorAll("button[data-atlas-slot]:not(:disabled)")).toHaveLength(7);
+    await act(async () => { button("Reserved slot 1").click(); button("Open slot 2").click(); });
+    expect(callbacks.onSelectSlot).toHaveBeenCalledExactlyOnceWith(1);
+    await act(async () => root.render(<AtlasCanvas projects={[]} reservedSlots={Array.from({length:8},(_,index)=>index)} selectedProjectId={null} disabled={false} {...callbacks} />));
+    expect(host.querySelectorAll("button[data-atlas-slot]:not(:disabled)")).toHaveLength(16);
+  });
   it("has exactly three complete, distinct rings around the central cell", () => {
     expect(ATLAS_CELLS).toHaveLength(48);
     expect([2, 3, 4].map(level => ATLAS_CELLS.filter(cell => cell.level === level).length)).toEqual([8, 16, 24]);
@@ -58,7 +77,7 @@ describe("Atlas grid and interaction", () => {
   });
   it("keeps icon names and project state accessible without visible tile captions", async () => {
     await render([{ ...project(0), status: "failed" }]);
-    expect(host.querySelectorAll("[data-atlas-world] span")).toHaveLength(0);
+    expect(host.querySelector("[data-atlas-world]")!.textContent?.trim()).toBe("");
     expect(button("Main").getAttribute("aria-pressed")).toBe("true");
     expect(button("Open project Project 0").getAttribute("aria-description")).toBe("Import incomplete");
     expect(button("Open project Project 0").title).toContain("Project 0 — Import incomplete");
