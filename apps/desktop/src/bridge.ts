@@ -125,7 +125,7 @@ async function atlas(): Promise<AtlasSnapshot> {
       if (page.changed || page.revision !== revision) { changed = true; break; }
       for (const project of page.projects) projects.set(project.project_id, project);
     }
-    if (!changed) return {projects:[...projects.values()],base:page.base,capacity:page.capacity};
+    if (!changed) return {projects:[...projects.values()],base:page.base,capacity:page.capacity,...(page.reserved_slots ? {reserved_slots:page.reserved_slots} : {})};
   }
   throw new Error("Project list changed while loading. Try again.");
 }

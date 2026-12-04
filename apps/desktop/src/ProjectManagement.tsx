@@ -6,16 +6,20 @@ const active = (value?: GuiOperation) => value?.status === "STARTING" || value?.
 const text = (error: unknown) => error instanceof Error ? error.message : String(error);
 export const modeLabels: Record<RepositoryMode, string> = {repo_owner:"Repo Owner",repo_collaborator:"Repo Collaborator",no_repo:"No Repo"};
 type Operations = {operations: Record<string, GuiOperation>; onOperation: (value: GuiOperation) => void};
+export type RestoreDraft = {project:ProjectRef;action:"inspect"|"restore"|"purge";options?:{strategy?:"maintain"|"update";repository?:string;atlas_slot?:number};inspection?:RestoreInspection|null;slot?:number};
+type RestoreRequest = {draft:RestoreDraft;operationId?:string;pending:boolean;error?:string;reopened?:boolean};
 
-function useOperation(props: Operations, completed: (value: GuiOperation) => void | Promise<void>) {
-  const [identity, setIdentity] = useState("");
+function useOperation(props: Operations, completed: (value: GuiOperation) => void | Promise<void>, request?:RestoreRequest) {
+  const [identity, setIdentity] = useState(request?.operationId || "");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
-  const seen = useRef(new Set<string>());
+  const restored = request?.reopened && request.draft.action==="restore" && request.operationId && props.operations[request.operationId]?.status==="SUCCEEDED" && props.operations[request.operationId]?.project;
+  const seen = useRef(new Set<string>(restored && request?.operationId ? [request.operationId] : []));
   const alive = useRef(true);
   const startingRef = useRef(false);
   useEffect(() => {alive.current=true; return () => {alive.current=false;};}, []);
   const operation = props.operations[identity];
+  useEffect(()=>{if(request?.operationId)setIdentity(request.operationId);},[request?.operationId]);
   useEffect(() => {
     if (!operation || active(operation) || seen.current.has(identity)) return;
     seen.current.add(identity);
@@ -29,8 +33,8 @@ function useOperation(props: Operations, completed: (value: GuiOperation) => voi
     catch(failure){if(alive.current)setError(text(failure));}
     finally {startingRef.current=false;if(alive.current)setStarting(false);}
   }
-  const status = <>{error && <p role="alert">{error}</p>}{active(operation) && <div role="status"><p>{operation.phase}</p>{operation.result?.login_url && <p>Sign in at <a href={operation.result.login_url} target="_blank" rel="noreferrer">{operation.result.login_url}</a>{operation.result.user_code && <> with code <strong>{operation.result.user_code}</strong></>}</p>}<button type="button" disabled={operation.cancel_requested} onClick={() => void bridge.cancelOperation(operation.operation_id).then(props.onOperation).catch(failure => setError(text(failure)))}>{operation.cancel_requested ? "Cancellation pending" : "Cancel operation"}</button></div>}</>;
-  return {start, busy:starting || active(operation), status};
+  const status = <>{(error || request?.error) && <p role="alert">{error || request?.error}</p>}{request?.pending && <p role="status">Starting project operation...</p>}{active(operation) && <div role="status"><p>{operation.phase}</p>{operation.result?.login_url && <p>Sign in at <a href={operation.result.login_url} target="_blank" rel="noreferrer">{operation.result.login_url}</a>{operation.result.user_code && <> with code <strong>{operation.result.user_code}</strong></>}</p>}<button type="button" disabled={operation.cancel_requested} onClick={() => void bridge.cancelOperation(operation.operation_id).then(props.onOperation).catch(failure => setError(text(failure)))}>{operation.cancel_requested ? "Cancellation pending" : "Cancel operation"}</button></div>}</>;
+  return {start, busy:starting || request?.pending || active(operation), status};
 }
 
 export function DeleteProject(props: Operations & {project: ProjectRef; onClose: () => void}) {
@@ -38,16 +42,16 @@ export function DeleteProject(props: Operations & {project: ProjectRef; onClose:
   return <><p>Move <strong>{props.project.name}</strong> to Corinthos Trash? Its context, source and history are retained. Running work must finish or be cancelled first.</p><p>The Atlas slot becomes available. Restoring this project keeps all old tasks stopped.</p>{props.project.repository_mode === "no_repo" && <p>Its Repo Simulation stays in Corinthos until you choose Permanently Delete from Trash.</p>}{operation.status}<div className="button-row"><button type="button" onClick={props.onClose}>Cancel</button><button type="button" className="primary" disabled={operation.busy} onClick={() => void operation.start(() => bridge.lifecycle(props.project,"trash"))}>Move to Trash</button></div></>;
 }
 
-export function RestoreProject(props: Operations & {slot?: number; onRestored: (project: ProjectRef) => Promise<void>; onClose: () => void}) {
+export function RestoreProject(props: Operations & {slot?: number; initialRequest?:RestoreRequest; onRequest?:(draft:RestoreDraft)=>Promise<GuiOperation>; onRestored: (project: ProjectRef) => Promise<void>; onClose: () => void}) {
   const [entries,setEntries]=useState<ProjectRef[]>([]);
   const [loading,setLoading]=useState(true);
   const [loadError,setLoadError]=useState("");
   const [cursor,setCursor]=useState<number|null>(null);
   const [revision,setRevision]=useState<string>();
-  const [selected,setSelected]=useState<ProjectRef|null>(null);
-  const [inspection,setInspection]=useState<RestoreInspection|null>(null);
-  const [repository,setRepository]=useState<string>();
-  const [retryUpdate,setRetryUpdate]=useState(false);
+  const [selected,setSelected]=useState<ProjectRef|null>(props.initialRequest?.draft.project || null);
+  const [inspection,setInspection]=useState<RestoreInspection|null>(props.initialRequest?.draft.inspection || null);
+  const [repository,setRepository]=useState<string|undefined>(props.initialRequest?.draft.options?.repository);
+  const [retryUpdate,setRetryUpdate]=useState(Boolean(props.initialRequest?.draft.inspection?.analysis_incomplete));
   const [confirmPurge,setConfirmPurge]=useState(false);
   const [picking,setPicking]=useState(false);
   const alive=useRef(true);
@@ -74,24 +78,30 @@ export function RestoreProject(props: Operations & {slot?: number; onRestored: (
     if(value.result?.analysis_incomplete){setRetryUpdate(true);setLoadError("Source updated, but technical analysis is incomplete. The project remains in Trash. Retry Update to refresh it.");return;}
     if(value.result?.action==="purge"){setSelected(null);setInspection(null);setConfirmPurge(false);await load();return;}
     if(value.project){const request=selection.current;await props.onRestored(value.project);if(alive.current && request===selection.current)props.onClose();}
-  });
+  },props.initialRequest);
+  function start(project:ProjectRef,action:RestoreDraft["action"],options?:RestoreDraft["options"]) {
+    const draft:RestoreDraft={project,action,options,inspection,slot:props.slot};
+    return operation.start(()=>props.onRequest ? props.onRequest(draft) : options ? bridge.lifecycle(project,action,options) : bridge.lifecycle(project,action));
+  }
   function choose(project: ProjectRef) {
     selection.current++;setSelected(project);setInspection(null);setRepository(undefined);setRetryUpdate(false);setConfirmPurge(false);setLoadError("");
-    void operation.start(()=>bridge.lifecycle(project,"inspect"));
+    void start(project,"inspect");
   }
   async function pick() {
     if(!selected || picking || operation.busy)return;
     const project=selected, request=selection.current;
     setPicking(true);setLoadError("");
-    try {const path=await bridge.selectProjectDirectory();if(path!==null && alive.current && request===selection.current){setRepository(path);setInspection(null);await operation.start(()=>bridge.lifecycle(project,"inspect",{repository:path}));}}
+    try {const path=await bridge.selectProjectDirectory();if(path!==null && alive.current && request===selection.current){setRepository(path);setInspection(null);await start(project,"inspect",{repository:path});}}
     catch(failure){if(alive.current)setLoadError(text(failure));}
     finally{if(alive.current)setPicking(false);}
   }
   const busy=operation.busy || picking;
+  const completed = props.initialRequest?.draft.action==="restore" && props.initialRequest.operationId ? props.operations[props.initialRequest.operationId] : undefined;
+  if(props.initialRequest?.reopened && completed?.status==="SUCCEEDED" && completed.project)return <><p><strong>{completed.project.name}</strong></p><p role="status">{completed.phase || "Project restored."}</p><button type="button" onClick={props.onClose}>Close</button></>;
   if(!selected)return <>{loadError && <p role="alert">{loadError}</p>}{loading?<p role="status">Reading Corinthos Trash…</p>:entries.length===0?<p className="empty">Nothing Yet</p>:<ul className="summary-list restore-list">{entries.map(project=><li key={project.project_id}><button type="button" disabled={busy} onClick={()=>choose(project)}>{project.name}<span>{project.repository_mode ? modeLabels[project.repository_mode] : "Retained project"}{project.status==="unavailable"?" · recovery required":""}</span></button></li>)}</ul>}{loadError && <button type="button" disabled={loading} onClick={()=>void load()}>Reload Trash</button>}{cursor!==null && <button type="button" disabled={loading} onClick={()=>void load(true)}>Load more</button>}</>;
-  return <><p><strong>{selected.name}</strong></p>{loadError && <p role="alert">{loadError}</p>}{operation.status}
-    {confirmPurge ? <><p>Permanently delete this project's managed Corinthos data, context and history? {selected.repository_mode==="no_repo"?"Its Repo Simulation source and Git history will also be deleted. This may be the only source copy.":"Its external repository is preserved."}</p><div className="button-row"><button type="button" disabled={busy} onClick={()=>setConfirmPurge(false)}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={()=>void operation.start(()=>bridge.lifecycle(selected,"purge"))}>Permanently Delete</button></div></>
-    : <>{inspection?.identified ? <><p className="destination">Repository: <span>{inspection.repository}</span></p>{inspection.remote_error && <p role="alert">{inspection.remote_error} You can maintain the retained local version.</p>}{inspection.update_available && <p>GitHub main differs from this local checkout. Choose which version to restore.</p>}{(inspection.update_available || retryUpdate) && <p>If the normal update fails, the local code checkout will be replaced with GitHub main. Local-only changes, commits and files inside that checkout may be lost. Corinthos-authored project descriptions and historical decisions are retained.</p>}<p>Old tasks stay stopped. Maintaining the local version preserves context, graphs and task history unchanged.</p><div className="button-row"><button type="button" disabled={busy || retryUpdate} onClick={()=>void operation.start(()=>bridge.lifecycle(selected,"restore",{strategy:"maintain",repository,atlas_slot:props.slot}))}>{inspection.mode==="no_repo"?"Restore Project":"Maintain Local Version"}</button>{inspection.mode!=="no_repo" && (inspection.update_available || retryUpdate) && <button type="button" className="primary" disabled={busy || !inspection.remote_head} onClick={()=>void operation.start(()=>bridge.lifecycle(selected,"restore",{strategy:"update",repository,atlas_slot:props.slot}))}>{retryUpdate?"Retry Update":"Update Local Version"}</button>}</div></> : !busy && <p role="alert">Project identification failed.</p>}
+  return <><p><strong>{selected.name}</strong></p>{loadError && <p role="alert">{loadError}</p>}{operation.status}{props.initialRequest?.error && <button type="button" disabled={busy} onClick={()=>void start(props.initialRequest!.draft.project,props.initialRequest!.draft.action,props.initialRequest!.draft.options)}>Retry project operation</button>}
+    {confirmPurge ? <><p>Permanently delete this project's managed Corinthos data, context and history? {selected.repository_mode==="no_repo"?"Its Repo Simulation source and Git history will also be deleted. This may be the only source copy.":"Its external repository is preserved."}</p><div className="button-row"><button type="button" disabled={busy} onClick={()=>setConfirmPurge(false)}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={()=>void start(selected,"purge")}>Permanently Delete</button></div></>
+    : <>{inspection?.identified ? <><p className="destination">Repository: <span>{inspection.repository}</span></p>{inspection.remote_error && <p role="alert">{inspection.remote_error} You can maintain the retained local version.</p>}{inspection.update_available && <p>GitHub main differs from this local checkout. Choose which version to restore.</p>}{(inspection.update_available || retryUpdate) && <p>If the normal update fails, the local code checkout will be replaced with GitHub main. Local-only changes, commits and files inside that checkout may be lost. Corinthos-authored project descriptions and historical decisions are retained.</p>}<p>Old tasks stay stopped. Maintaining the local version preserves context, graphs and task history unchanged.</p><div className="button-row"><button type="button" disabled={busy || retryUpdate} onClick={()=>void start(selected,"restore",{strategy:"maintain",repository,atlas_slot:props.slot})}>{inspection.mode==="no_repo"?"Restore Project":"Maintain Local Version"}</button>{inspection.mode!=="no_repo" && (inspection.update_available || retryUpdate) && <button type="button" className="primary" disabled={busy || !inspection.remote_head} onClick={()=>void start(selected,"restore",{strategy:"update",repository,atlas_slot:props.slot})}>{retryUpdate?"Retry Update":"Update Local Version"}</button>}</div></> : !busy && <p role="alert">Project identification failed.</p>}
       <div className="button-row"><button type="button" disabled={busy || inspection?.mode==="no_repo"} onClick={()=>void pick()}>Select New Path</button><button type="button" disabled={busy} onClick={()=>setConfirmPurge(true)}>Permanently Delete</button><button type="button" onClick={props.onClose}>Cancel</button></div>
       <button type="button" disabled={busy} onClick={()=>{selection.current++;setSelected(null);setInspection(null);setLoadError("");}}>Back to Trash</button></>}
   </>;

@@ -27,6 +27,11 @@ describe("current GUI contracts", () => {
     await bridge.importProject("C:/source","Owner purpose","codex",8);
     expect(invoke).toHaveBeenLastCalledWith("workspace_request",{method:"gui.import",params:{path:"C:/source",description:"Owner purpose",provider:"codex",atlas_slot:8}});
   });
+  it("retains reserved Atlas slots across a complete paginated snapshot", async () => {
+    invoke.mockResolvedValueOnce({ok:true,value:{projects:[],reserved_slots:[3,7],base:"C:/Projects",capacity:48,next_cursor:1,revision:"reserved"}})
+      .mockResolvedValueOnce({ok:true,value:{projects:[],reserved_slots:[3,7],base:"C:/Projects",capacity:48,next_cursor:null,revision:"reserved"}});
+    expect(await bridge.atlas()).toEqual({projects:[],reserved_slots:[3,7],base:"C:/Projects",capacity:48});
+  });
   it("collects bounded Atlas pages without losing overflow projects", async () => {
     const first = {...project,available:true,atlas_slot:0};
     const overflow = {...project,project_id:"retained-overflow",available:false,atlas_slot:null};

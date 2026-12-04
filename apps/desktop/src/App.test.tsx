@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { ProviderSettingsSnapshot } from "./bridge";
+import { bridge, type ProviderSettingsSnapshot } from "./bridge";
 const { invoke, listen } = vi.hoisted(() => ({invoke: vi.fn(), listen: vi.fn()}));
 vi.mock("@tauri-apps/api/core", () => ({invoke}));
 vi.mock("@tauri-apps/api/event", () => ({listen}));
@@ -46,6 +46,128 @@ async function startProject(action: "Create Project" | "Import Project", slot = 
   await click(action);
 }
 describe("project GUI and Settings",()=>{
+  it("keeps new Create and Import forms usable while another import runs",async()=>{
+    const normalInvoke=invoke.getMockImplementation()!;
+    let imports=0;
+    invoke.mockImplementation(async(command:string,args?:{method:string;params:Record<string,unknown>})=>{
+      if(args?.method==="gui.import")return{ok:true,value:{operation:{operation_id:`parallel-import-${++imports}`,kind:"import",status:"RUNNING",phase:"Analyzing project",project:null,run:null}}};
+      if(args?.method==="gui.operation.get")return{ok:true,value:{operation_id:args.params.operation_id,kind:"import",status:"RUNNING",phase:"Analyzing project",project:null,run:null}};
+      return normalInvoke(command,args);
+    });
+    await render();await startProject("Import Project",13);
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Continue in background");await startProject("Create Project",14);
+    expect(host.querySelector<HTMLInputElement>("#project-name")?.disabled).toBe(false);
+    expect(button("Create Project").disabled).toBe(false);
+    await click("Close dialog");await startProject("Import Project",15);
+    expect(host.querySelector<HTMLTextAreaElement>("#import-description")?.disabled).toBe(false);
+    await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+    await click("Continue in background");
+    expect(invoke.mock.calls.filter(call=>call[1]?.method==="gui.import")).toHaveLength(2);
+    expect(host.querySelectorAll("[aria-label='Background import']")).toHaveLength(2);
+  });
+  it("retains two hidden rejected import starts and retries only the selected draft",async()=>{
+    const rejectors:((failure:Error)=>void)[]=[];
+    const picker=vi.spyOn(bridge,"selectProjectDirectory").mockResolvedValueOnce("C:/Source/Alpha").mockResolvedValueOnce("C:/Source/Beta");
+    const start=vi.spyOn(bridge,"importProject").mockImplementation(()=>new Promise((_,reject)=>rejectors.push(reject)));
+    try {
+      await render();await startProject("Import Project",13);
+      await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+      await click("Continue in background");await startProject("Import Project",14);
+      await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+      await click("Continue in background");await click("Update");
+      await act(async()=>{rejectors[1](new Error("Beta denied"));rejectors[0](new Error("Alpha denied"));await Promise.resolve();});
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+      const failures=Array.from(host.querySelectorAll<HTMLElement>("[aria-label='Failed import start']"));
+      expect(failures).toHaveLength(2);
+      expect(failures.map(node=>node.textContent).join(" ")).toContain("Alpha denied");
+      expect(failures.map(node=>node.textContent).join(" ")).toContain("Beta denied");
+      await click("Close dialog");
+      await act(async()=>{failures.find(node=>node.textContent?.includes("Alpha"))!.querySelector<HTMLButtonElement>("button")!.click();});
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("C:/Source/Alpha");
+      start.mockResolvedValueOnce({operation:{operation_id:"alpha-retry",kind:"import",status:"RUNNING",phase:"Starting Alpha",project:null,run:null}});
+      await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+      expect(start).toHaveBeenLastCalledWith("C:/Source/Alpha","","codex",12,undefined);
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Starting Alpha");
+      expect(host.querySelector("[aria-label='Failed import start']")?.textContent).toContain("Beta denied");
+    } finally {picker.mockRestore();start.mockRestore();}
+  });
+  it("retains a restore start failure after dismissal and retries its original project",async()=>{
+    const retained={...project,project_id:"restore-owned",name:"Restore owned",lifecycle:"trashed"};
+    const trash=vi.spyOn(bridge,"trash").mockResolvedValue({projects:[retained],total:1,next_cursor:null,revision:"trash"});
+    let rejectRestore!:(error:Error)=>void;
+    const lifecycle=vi.spyOn(bridge,"lifecycle").mockImplementation(async(_project,action)=>{
+      if(action==="inspect")return{operation_id:"restore-inspect",kind:"lifecycle",status:"SUCCEEDED",phase:"Inspected",project:null,run:null,result:{inspection:{project:retained,identified:true,status:"identified",needs_path:false,repository:"C:/Source/Owned",source_kind:"external",mode:"repo_owner",local_head:"old",remote_head:"old",update_available:false,error:null}}};
+      return new Promise((_,reject)=>{rejectRestore=reject;});
+    });
+    try {
+      await render();await click("Open slot 13");await click("Restore Project");
+      await act(async()=>{host.querySelector<HTMLButtonElement>(".restore-list button")!.click();await Promise.resolve();});
+      await click("Maintain Local Version");await click("Close dialog");await click("Update");
+      await act(async()=>{rejectRestore(new Error("Restore transport unavailable"));await Promise.resolve();});
+      expect(host.querySelector("[role=dialog]")?.textContent).not.toContain("Restore transport unavailable");
+      await click("Close dialog");await click("View project operation");
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Restore transport unavailable");
+      lifecycle.mockResolvedValueOnce({operation_id:"restore-retry",kind:"lifecycle",status:"RUNNING",phase:"Restoring owned source",project:retained,run:null});
+      await click("Retry project operation");
+      expect(lifecycle).toHaveBeenLastCalledWith(retained,"restore",{strategy:"maintain",repository:undefined,atlas_slot:12});
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Restoring owned source");
+    } finally {trash.mockRestore();lifecycle.mockRestore();}
+  });
+  it("shortens only the selected panel title while retaining the full name and chat scope",async()=>{
+    const full="👩‍💻".repeat(35);
+    const open=vi.spyOn(bridge,"openProject").mockResolvedValue({...project,name:full});
+    try {
+      await render();expect(host.querySelector(".atlas-chat-dock h1")?.textContent).toBe("Main Chat");
+      await click("Open project Project11");
+      const heading=host.querySelector<HTMLElement>(".atlas-project-panel h2")!;
+      expect(heading.textContent).toBe("👩‍💻".repeat(31)+"…");
+      expect(heading.title).toBe(full);expect(heading.getAttribute("aria-label")).toBe(full);
+      expect(host.querySelector(".atlas-chat-dock h1")?.textContent).toBe(full);
+      expect(host.querySelector(".brand")?.classList.contains("atlas-surface")).toBe(true);
+    } finally {open.mockRestore();}
+  });
+  it("keeps the viewed import bound while another finishes and cancels only that job",async()=>{
+    const first={operation_id:"independent-first",kind:"import" as const,status:"RUNNING" as const,phase:"Analyzing first",project:null,run:null};
+    const second={operation_id:"independent-second",kind:"import" as const,status:"RUNNING" as "RUNNING"|"SUCCEEDED",phase:"Analyzing second",project:null as typeof project|null,run:null};
+    const start=vi.spyOn(bridge,"importProject").mockResolvedValueOnce({operation:first}).mockResolvedValueOnce({operation:second});
+    const read=vi.spyOn(bridge,"operation").mockImplementation(async id=>id===first.operation_id?first:second);
+    const cancel=vi.spyOn(bridge,"cancelOperation").mockResolvedValue({...first,status:"CANCELLED",phase:"Cancelled first"});
+    try {
+      await render();await startProject("Import Project",13);
+      await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+      await click("Continue in background");await startProject("Import Project",14);
+      await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
+      await click("Continue in background");
+      await act(async()=>{host.querySelector<HTMLElement>("[aria-label='Background import']")!.querySelector<HTMLButtonElement>("button")!.click();});
+      second.status="SUCCEEDED";second.phase="Second complete";second.project=project;
+      await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Analyzing first");
+      expect(host.querySelector("[data-page=main]")).not.toBeNull();
+      await click("Cancel import");
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(first.operation_id);
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {start.mockRestore();read.mockRestore();cancel.mockRestore();}
+  });
+  it("reopens a completed background restore as status without changing chat or redispatching",async()=>{
+    const retained={...project,project_id:"background-restore",name:"Restored project",lifecycle:"trashed"};
+    const trash=vi.spyOn(bridge,"trash").mockResolvedValue({projects:[retained],total:1,next_cursor:null,revision:"trash"});
+    const operation={operation_id:"background-restoration",kind:"lifecycle" as const,status:"RUNNING" as "RUNNING"|"SUCCEEDED",phase:"Restoring source",project:retained,run:null};
+    const lifecycle=vi.spyOn(bridge,"lifecycle").mockImplementation(async(_project,action)=>action==="inspect"?{operation_id:"background-inspection",kind:"lifecycle",status:"SUCCEEDED",phase:"Identified",project:null,run:null,result:{inspection:{project:retained,identified:true,status:"identified",needs_path:false,repository:"C:/Source/Owned",source_kind:"external",mode:"repo_owner",local_head:"old",remote_head:"old",update_available:false,error:null}}}:operation);
+    const read=vi.spyOn(bridge,"operation").mockImplementation(async()=>operation);
+    try {
+      await render();await click("Open slot 13");await click("Restore Project");
+      await act(async()=>{host.querySelector<HTMLButtonElement>(".restore-list button")!.click();await Promise.resolve();});
+      await click("Maintain Local Version");await click("Close dialog");await click("Update");
+      operation.status="SUCCEEDED";operation.phase="Project restored";
+      await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
+      await click("Close dialog");await click("View project operation");
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Project restored");
+      expect(host.querySelector("[data-page=main]")).not.toBeNull();
+      expect(lifecycle).toHaveBeenCalledTimes(2);
+    } finally {trash.mockRestore();lifecycle.mockRestore();read.mockRestore();}
+  });
   it("keeps Your Workspace to its slot numbers and opens projects from tiles",async()=>{
     await render();
     const workspace=host.querySelector("[aria-label='Atlas navigation']")!;
@@ -245,7 +367,7 @@ describe("project GUI and Settings",()=>{
     await act(async()=>{const textarea=host.querySelector<HTMLTextAreaElement>("textarea")!;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(textarea,"Main draft");textarea.dispatchEvent(new Event("input",{bubbles:true}));});
     await click("Open project Project11");
     expect(host.querySelector("[data-page=project]")).not.toBeNull();
-    expect(host.querySelector("h1")?.textContent).toBe('"Fixture" project chat');
+    expect(host.querySelector("h1")?.textContent).toBe('Fixture');
     expect(button("Show conversation").getAttribute("aria-expanded")).toBe("false");
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("");
     expect(host.querySelector("[aria-label='Atlas project world']")).not.toBeNull();
@@ -255,7 +377,7 @@ describe("project GUI and Settings",()=>{
     await click("Show conversation");
     await click("Main");
     expect(host.querySelector("[data-page=main]")).not.toBeNull();
-    expect(host.querySelector("h1")?.textContent).toBe("Main Corinthos chat");
+    expect(host.querySelector("h1")?.textContent).toBe("Main Chat");
     expect(button("Show conversation").getAttribute("aria-expanded")).toBe("false");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
   });
@@ -303,7 +425,7 @@ describe("project GUI and Settings",()=>{
   it("opens Main without project work and anchors Update",async()=>{
     await render();
     expect(host.querySelectorAll("h1")).toHaveLength(1);
-    expect(host.querySelector("h1")?.textContent).toBe("Main Corinthos chat");
+    expect(host.querySelector("h1")?.textContent).toBe("Main Chat");
     expect(host.querySelector(".atlas-header")?.textContent).toBe("");
     expect(Array.from(host.querySelectorAll(".atlas-footer button")).map(node=>node.textContent?.trim())).toEqual(["Update","Settings"]);
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
@@ -335,7 +457,7 @@ describe("project GUI and Settings",()=>{
     try{
       await render();
       const shell=host.querySelector<HTMLElement>(".app-shell")!;
-      expect(shell.style.getPropertyValue("--atlas-tools-clearance")).toBe("0px");
+      expect(shell.style.getPropertyValue("--atlas-tools-clearance")).toBe("-16px");
       expect(shell.style.getPropertyValue("--atlas-footer-bottom")).toBe("36px");
       toolbarTop=320;
       await act(async()=>notify());
@@ -355,7 +477,7 @@ describe("project GUI and Settings",()=>{
     expect(button("Disconnect").disabled).toBe(false);
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.conversation.open")).toBe(false);
     await click("Back");
-    expect(host.textContent).toContain("Main Corinthos chat");
+    expect(host.textContent).toContain("Main Chat");
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.conversation.open",params:{project:null}});
   });
@@ -370,7 +492,7 @@ describe("project GUI and Settings",()=>{
     expect(host.querySelector<HTMLSelectElement>("#definition-provider")?.value).toBe("gemini");
     expect(invoke.mock.calls.some(call=>call[1]?.method==="gui.conversation.open")).toBe(false);
     await click("Back");
-    expect(host.textContent).toContain("Main Corinthos chat");
+    expect(host.textContent).toContain("Main Chat");
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(true);
   });
   it("keeps Settings open when startup project discovery finishes",async()=>{
@@ -390,7 +512,7 @@ describe("project GUI and Settings",()=>{
   it("retains every Atlas project beyond ten and opens the selected project tile",async()=>{
     await render();expect(host.querySelectorAll("button[aria-label^='Open project ']")).toHaveLength(12);await click("Open project Project11");
     expect(invoke).not.toHaveBeenCalledWith("select_project_directory");expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.open",params:{path:"C:/Project11"}});
-    expect(host.textContent).toContain("\"Fixture\" project chat");
+    expect(host.querySelector(".atlas-chat-dock h1")?.textContent).toBe("Fixture");
   });
   it("reads summaries without dispatch and uses exact empty/task states",async()=>{
     await render();await click("Open project Project11");await click("Idea List");expect(host.querySelector("[role=dialog]")?.textContent).toContain("Nothing Yet");
@@ -474,7 +596,7 @@ describe("project GUI and Settings",()=>{
     await render();await click("Open project Project11");await click("Settings");await click("Disconnect");await click("Back");
     expect(host.textContent).toContain("Project access is locked");expect(button("Cancel run").disabled).toBe(false);
     await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();await new Promise(resolve=>setTimeout(resolve,0));});
-    expect(host.textContent).toContain("Main Corinthos chat");expect(button("Cancel run").disabled).toBe(false);
+    expect(host.textContent).toContain("Main Chat");expect(button("Cancel run").disabled).toBe(false);
     await click("Cancel run");
     expect(invoke).toHaveBeenCalledWith("workspace_request",{method:"gui.run.action",params:{project,run_id:"owned-run",action:"cancel",summary:""}});
     expect(Array.from(host.querySelectorAll("button")).some(node=>node.textContent?.trim()==="Resume Project")).toBe(false);
@@ -641,7 +763,7 @@ describe("project GUI and Settings",()=>{
     await click("Retry import");await click("Update");
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
-    expect(host.textContent).toContain("Main Corinthos chat");
+    expect(host.textContent).toContain("Main Chat");
   });
   it.each(["create"])("cancels a delayed %s start from its closed dialog",async(kind)=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -793,7 +915,7 @@ describe("project GUI and Settings",()=>{
     await act(async()=>{finishRefresh(await normalInvoke("workspace_request",{method:"gui.atlas",params:{}}));await new Promise(resolve=>setTimeout(resolve,0));});
     expect(host.querySelector("[role=dialog]")?.textContent).toContain("Update Corinthos");
     expect(host.querySelector("[data-page=main]")).not.toBeNull();
-    expect(host.textContent).toContain("Main Corinthos chat");
+    expect(host.textContent).toContain("Main Chat");
   });
   it("retains a hidden rejected start as its original import draft without contaminating Update",async()=>{
     const normalInvoke=invoke.getMockImplementation()!;
@@ -989,7 +1111,7 @@ describe("project GUI and Settings",()=>{
     if(switchPage)await act(async()=>{host.querySelector<HTMLButtonElement>("[aria-label='Main page']")!.click();});
     await act(async()=>{finishOutput({text:"finished reply",cursor:14,complete:true});await new Promise(resolve=>setTimeout(resolve,0));});
     if(switchPage){
-      expect(host.textContent).toContain("Main Corinthos chat");expect(host.textContent).not.toContain("finished reply");
+      expect(host.textContent).toContain("Main Chat");expect(host.textContent).not.toContain("finished reply");
       await click("Open project Project11");
     }
     expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
