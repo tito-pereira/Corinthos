@@ -22,8 +22,7 @@ type ModalState = null | "slot" | "create" | "import" | "execute" | "update" | "
 type Recent = AtlasProject;
 type RunTarget = { project: ProjectRef; run_id: string };
 type ProjectOperationOrigin = {scope: string; modal: ModalState; generation: number; requestId?: string; background?: boolean; cancelRequested?: boolean};
-type ImportStartFailure = {error: string} & ({kind: "new"; path: string; description: string; mode: RepositoryMode | ""; slot?: number} | {kind: "retry"; project: ProjectRef});
-type ProjectDraft = Omit<Extract<ImportStartFailure,{kind:"new"}>,"error"> | Omit<Extract<ImportStartFailure,{kind:"retry"}>,"error"> | {kind:"create";name:string;description:string;repository:string;mode:RepositoryMode|"";slot?:number} | ({kind:"lifecycle"} & RestoreDraft);
+type ProjectDraft = {kind:"new";path:string;description:string;mode:RepositoryMode|"";slot?:number} | {kind:"retry";project:ProjectRef} | {kind:"create";name:string;description:string;repository:string;mode:RepositoryMode|"";slot?:number} | ({kind:"lifecycle"} & RestoreDraft);
 type ProjectRequest = {id:string;origin:ProjectOperationOrigin;draft:ProjectDraft;status:"starting"|"cancelling"|"accepted"|"failed";operationId?:string;error?:string};
 
 function panelTitle(name: string) {
@@ -799,7 +798,7 @@ export function App() {
   const conversation = conversations[currentConversation];
   const busy = Boolean(conversation?.messages.some(message => active(message.status)));
   const currentOperation = conversation?.messages.filter(message => active(message.status)).at(-1)?.operation_id;
-  const viewedImport = operations[importViewId || creationId]?.kind === "import" ? operations[importViewId || creationId] : undefined;
+  const viewedImport = operations[importViewId]?.kind === "import" ? operations[importViewId] : undefined;
   const importPending = importStart !== "idle";
   const reservedSlots = Array.from(new Set([...serverReservedSlots,...Object.values(projectRequests).flatMap(request=>{
     if(!requestBusy(request))return [];
