@@ -234,6 +234,50 @@ def test_damaged_recovery_journal_blocks_its_source_without_blocking_atlas(tmp_p
         configure_repository(other["root"], "repo_collaborator", source)
 
 
+@pytest.mark.parametrize("partial_cleanup", [False, True])
+def test_unfinished_checkout_cleanup_stays_in_trash_until_restore_retry(
+    tmp_path, monkeypatch, partial_cleanup
+):
+    from test_project_lifecycle import analysis, git, remote_source
+
+    source, _, revision = remote_source(tmp_path, monkeypatch)
+    catalog = ProjectCatalog(tmp_path / "home")
+    retained = catalog.create("Retained", repository=source)
+    other = catalog.create("Other")
+    catalog.trash(retained["project_id"])
+    context = Path(retained["root"]) / "context/PROJECT.md"
+    context.write_text("Authored description", encoding="utf-8")
+    (source / "local-only.txt").write_text("Retained in previous checkout", encoding="utf-8")
+    remove = lifecycle._remove
+
+    def locked_previous(path):
+        if Path(path).name.startswith(".corinthos-previous-"):
+            if partial_cleanup:
+                remove(Path(path) / ".git")
+            raise OSError("Previous checkout is open")
+        return remove(path)
+
+    monkeypatch.setattr(lifecycle, "_remove", locked_previous)
+    with pytest.raises(ConflictError, match="cleanup|recovery"):
+        catalog.restore(retained["project_id"], strategy="update", analyzer=analysis, atlas_slot=0)
+    assert catalog.get(retained["project_id"], include_trashed=True)["lifecycle"] == "trashed"
+    assert git(source, "rev-parse", "HEAD") == revision
+    assert context.read_text(encoding="utf-8") == "Authored description"
+    assert catalog.atlas()["reserved_slots"] == []
+    assert catalog.create("Independent", atlas_slot=0)["name"] == "Independent"
+    with pytest.raises(ConflictError, match="source tree"):
+        configure_repository(other["root"], "repo_collaborator", source)
+    previous = list(source.parent.glob(".corinthos-previous-*"))
+    assert len(previous) == 1
+    assert (previous[0] / "local-only.txt").read_text(
+        encoding="utf-8"
+    ) == "Retained in previous checkout"
+    monkeypatch.setattr(lifecycle, "_remove", remove)
+    restored = catalog.restore(retained["project_id"], atlas_slot=2)
+    assert restored["project"]["lifecycle"] == "active"
+    assert not previous[0].exists()
+
+
 @pytest.mark.parametrize("failure", [ValueError("Unavailable"), CancelledError("Cancelled")])
 def test_failed_restore_releases_only_its_reservation(tmp_path, monkeypatch, failure):
     catalog = ProjectCatalog(tmp_path / "home")

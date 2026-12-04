@@ -114,6 +114,47 @@ describe("project GUI and Settings",()=>{
       expect(host.querySelector("[role=dialog]")?.textContent).toContain("Restoring owned source");
     } finally {trash.mockRestore();lifecycle.mockRestore();}
   });
+  it.each(["Close dialog","Cancel"])("closes an accepted restore with %s without cancelling it and leaves other project forms usable",async(closeControl)=>{
+    const retained={...project,project_id:"running-restore",name:"Running restore",lifecycle:"trashed"};
+    const trash=vi.spyOn(bridge,"trash").mockResolvedValue({projects:[retained],total:1,next_cursor:null,revision:"trash"});
+    const operation={operation_id:"running-restoration",kind:"lifecycle" as const,status:"RUNNING" as const,phase:"Restoring source",project:retained,run:null};
+    const lifecycle=vi.spyOn(bridge,"lifecycle").mockImplementation(async(_project,action)=>action==="inspect"?{operation_id:"running-inspection",kind:"lifecycle",status:"SUCCEEDED",phase:"Identified",project:null,run:null,result:{inspection:{project:retained,identified:true,status:"identified",needs_path:false,repository:"C:/Source/Running",source_kind:"external",mode:"repo_owner",local_head:"old",remote_head:"old",update_available:false,error:null}}}:operation);
+    const read=vi.spyOn(bridge,"operation").mockResolvedValue(operation);
+    const cancel=vi.spyOn(bridge,"cancelOperation").mockResolvedValue({...operation,status:"CANCELLED",phase:"Cancelled"});
+    try {
+      await render();await click("Open slot 13");await click("Restore Project");
+      await act(async()=>{host.querySelector<HTMLButtonElement>(".restore-list button")!.click();await Promise.resolve();});
+      await click("Maintain Local Version");await click(closeControl);
+      expect(cancel).not.toHaveBeenCalled();
+      expect(host.querySelector("[role=dialog]")).toBeNull();
+      expect(host.querySelector("[aria-label='Retained restore operation']")?.textContent).toContain("Restoring source");
+      await startProject("Create Project",14);
+      expect(host.querySelector<HTMLInputElement>("#project-name")?.disabled).toBe(false);
+      expect(lifecycle).toHaveBeenCalledTimes(2);
+    } finally {trash.mockRestore();lifecycle.mockRestore();read.mockRestore();cancel.mockRestore();}
+  });
+  it.each(["Close dialog","Cancel"])("retains a pending restore after %s while another project form is open",async(closeControl)=>{
+    const retained={...project,project_id:"pending-restore",name:"Pending restore",lifecycle:"trashed"};
+    const trash=vi.spyOn(bridge,"trash").mockResolvedValue({projects:[retained],total:1,next_cursor:null,revision:"trash"});
+    const operation={operation_id:"pending-restoration",kind:"lifecycle" as const,status:"RUNNING" as const,phase:"Restoring pending source",project:retained,run:null};
+    let accept!:(value:typeof operation)=>void;
+    const lifecycle=vi.spyOn(bridge,"lifecycle").mockImplementation(async(_project,action)=>action==="inspect"?{operation_id:"pending-inspection",kind:"lifecycle",status:"SUCCEEDED",phase:"Identified",project:null,run:null,result:{inspection:{project:retained,identified:true,status:"identified",needs_path:false,repository:"C:/Source/Pending",source_kind:"external",mode:"repo_owner",local_head:"old",remote_head:"old",update_available:false,error:null}}}:new Promise(resolve=>{accept=resolve;}));
+    const read=vi.spyOn(bridge,"operation").mockResolvedValue(operation);
+    const cancel=vi.spyOn(bridge,"cancelOperation").mockResolvedValue({...operation,status:"CANCELLED",phase:"Cancelled"});
+    try {
+      await render();await click("Open slot 13");await click("Restore Project");
+      await act(async()=>{host.querySelector<HTMLButtonElement>(".restore-list button")!.click();await Promise.resolve();});
+      await click("Maintain Local Version");await click(closeControl);
+      expect(host.querySelector("[role=dialog]")).toBeNull();
+      expect(host.querySelector("[aria-label='Retained restore operation']")).not.toBeNull();
+      await startProject("Create Project",14);
+      await act(async()=>{accept(operation);await Promise.resolve();});
+      expect(cancel).not.toHaveBeenCalled();
+      expect(host.querySelector("[role=dialog]")?.textContent).toContain("Create Project");
+      expect(host.querySelector("[aria-label='Retained restore operation']")?.textContent).toContain("Restoring pending source");
+      expect(lifecycle).toHaveBeenCalledTimes(2);
+    } finally {trash.mockRestore();lifecycle.mockRestore();read.mockRestore();cancel.mockRestore();}
+  });
   it("shortens only the selected panel title while retaining the full name and chat scope",async()=>{
     const full="👩‍💻".repeat(35);
     const open=vi.spyOn(bridge,"openProject").mockResolvedValue({...project,name:full});
@@ -130,8 +171,15 @@ describe("project GUI and Settings",()=>{
   it("keeps the viewed import bound while another finishes and cancels only that job",async()=>{
     const first={operation_id:"independent-first",kind:"import" as const,status:"RUNNING" as const,phase:"Analyzing first",project:null,run:null};
     const second={operation_id:"independent-second",kind:"import" as const,status:"RUNNING" as "RUNNING"|"SUCCEEDED",phase:"Analyzing second",project:null as typeof project|null,run:null};
+    const completedProject={...project,project_id:"completed-second",name:"Completed second",available:true,atlas_slot:13};
+    let secondSnapshot=second;
     const start=vi.spyOn(bridge,"importProject").mockResolvedValueOnce({operation:first}).mockResolvedValueOnce({operation:second});
-    const read=vi.spyOn(bridge,"operation").mockImplementation(async id=>id===first.operation_id?first:second);
+    const read=vi.spyOn(bridge,"operation").mockImplementation(async id=>id===first.operation_id?first:secondSnapshot);
+    const originalAtlas=bridge.atlas;
+    const atlas=vi.spyOn(bridge,"atlas").mockImplementation(async()=>{
+      const snapshot=await originalAtlas();
+      return secondSnapshot.status==="SUCCEEDED"?{...snapshot,projects:[...snapshot.projects,completedProject]}:snapshot;
+    });
     const cancel=vi.spyOn(bridge,"cancelOperation").mockResolvedValue({...first,status:"CANCELLED",phase:"Cancelled first"});
     try {
       await render();await startProject("Import Project",13);
@@ -140,14 +188,15 @@ describe("project GUI and Settings",()=>{
       await act(async()=>{host.querySelector<HTMLFormElement>("[role=dialog] form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));await Promise.resolve();});
       await click("Continue in background");
       await act(async()=>{host.querySelector<HTMLElement>("[aria-label='Background import']")!.querySelector<HTMLButtonElement>("button")!.click();});
-      second.status="SUCCEEDED";second.phase="Second complete";second.project=project;
+      secondSnapshot={...second,status:"SUCCEEDED",phase:"Second complete",project:completedProject};
       await act(async()=>{await new Promise(resolve=>setTimeout(resolve,600));});
+      expect(host.querySelector("[aria-label='Open project Completed second']")).not.toBeNull();
       expect(host.querySelector("[role=dialog]")?.textContent).toContain("Analyzing first");
       expect(host.querySelector("[data-page=main]")).not.toBeNull();
       await click("Cancel import");
       expect(cancel).toHaveBeenCalledExactlyOnceWith(first.operation_id);
       expect(start).toHaveBeenCalledTimes(2);
-    } finally {start.mockRestore();read.mockRestore();cancel.mockRestore();}
+    } finally {start.mockRestore();read.mockRestore();atlas.mockRestore();cancel.mockRestore();}
   });
   it("reopens a completed background restore as status without changing chat or redispatching",async()=>{
     const retained={...project,project_id:"background-restore",name:"Restored project",lifecycle:"trashed"};

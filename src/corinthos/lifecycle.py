@@ -420,7 +420,7 @@ def _recover_replacement(catalog, store):
             _set_meta(store, restore_main_revision=revision, analysis_status="incomplete")
             _archive(store)
             _state(catalog, store, "trashed", source_updated=True)
-        _replacement_boundary(previous, store)
+        _replacement_boundary(previous, store, partial_cleanup=True)
         _remove(previous)
     else:
         _remove(stage)
@@ -453,9 +453,10 @@ def _recover_update(catalog, store):
     atomic_json(journal, {**value, "status": status})
 
 
-def _replacement_boundary(source, store):
+def _replacement_boundary(source, store, *, partial_cleanup=False):
     plain_path(source)
-    if not (source / ".git").is_dir():
+    git_directory = source / ".git"
+    if not git_directory.is_dir() and not (partial_cleanup and not git_directory.exists()):
         raise ValueError(
             "Replacing a linked Git worktree is unsupported; its source was preserved."
         )
@@ -671,6 +672,11 @@ def restore(
                 _set_meta(store, analysis_status="incomplete" if incomplete else "current")
             _check_cancel(cancelled)
             with file_lock(catalog.home / "state/catalog.lock"):
+                if catalog._source_recovery_pending(identity):
+                    raise ConflictError(
+                        "Source update recovery is incomplete; the project remains in Trash. "
+                        "Close programs using the previous checkout and retry Restore."
+                    )
                 with catalog._connect() as db:
                     claim = db.execute(
                         "SELECT project_id,slot,source,additional_source FROM project_operation_reservations WHERE owner=?",

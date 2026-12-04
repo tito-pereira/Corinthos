@@ -6,7 +6,7 @@ An owner's engineering world, viewed as a quiet architectural model. Domain: pro
 
 ## Palette and type
 
-Strictly achromatic. Porcelain #fafafa, white #ffffff, pale concrete #e5e5e5, smoke #8a8a8a, graphite #262626 and ink #111111. Error, focus and selected states use weight, labels, outlines and contrast rather than chromatic accents. Supplied raster assets retain original bytes; runtime grayscale and multiply blend into the white field.
+Strictly achromatic. Porcelain #fafafa, white #ffffff, pale concrete #e5e5e5, smoke #8a8a8a, graphite #262626 and ink #111111. Error, focus and selected states use weight, labels, outlines and contrast rather than chromatic accents. Supplied raster assets retain original bytes and grayscale treatment; silhouette masks preserve architectural artwork against both page palettes.
 
 Dark Mode reverses the chrome grayscale palette: white becomes charcoal #242424, black becomes white, and intermediate shades reverse linearly. Shared tone variables preserve original light values and alpha. Architectural tiles and the wordmark keep their light-mode grayscale colours: theme-independent silhouette masks remove opaque tile mattes, and the wordmark sits on a neutral white backing. Original image bytes remain unchanged. Settings/loading glyphs still invert and screen-composite. The explicit Settings preference persists locally and defaults to light.
 

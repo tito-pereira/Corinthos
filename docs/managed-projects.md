@@ -26,6 +26,8 @@ Corinthos data/
 
 The catalog owns project IDs, lifecycle state and managed-folder locations. Per-project application SQLite owns the authoritative repository path, source mode, GitHub verification, ideas, groups, decisions, tasks, attempts, reports and telemetry. LangGraph checkpoints are separate. Connected source repositories stay at their selected external paths. No Repo owns real Git source under `agents/Repo Simulation/`; importing with `--mode no_repo` copies ordinary source there without changing the original. Additional artifacts and proposed context updates belong under `agents/`, never new context filenames.
 
+The same global catalog stores owner-bound project-operation source and slot reservations. Short catalog sections admit and publish work; slow Git operations and analysis retain per-project/source ownership outside that shared lock. Atlas revisions include reserved slots. Lock ownership identifies live work without a timeout; interrupted source recovery keeps its source blocked while releasing the slot for unrelated projects. An incomplete checkout cleanup retains the updated source and authored context in Trash for Restore retry.
+
 ## Provisioning and import
 
 ```text
